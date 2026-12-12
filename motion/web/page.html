@@ -38,7 +38,7 @@ button[aria-pressed=true]{background:var(--ink);color:#0b0c0e;border-color:var(-
 #drop.on{opacity:1}
 #boot{opacity:1;color:var(--muted);text-align:center;padding:20px}
 .ready #boot{opacity:0}
-#note{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:rgba(10,11,13,.86);border:1px solid var(--line);padding:8px 14px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap;max-width:90%;overflow:hidden;text-overflow:ellipsis}
+#note{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:rgba(10,11,13,.86);border:1px solid var(--line);padding:8px 14px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;max-width:min(90%,520px);width:max-content;text-align:center}
 #note.on{opacity:1}
 .under{display:flex;flex-wrap:wrap;gap:4px 20px;justify-content:space-between;font-size:14px;color:var(--muted)}
 #stats{font-variant-numeric:tabular-nums}
@@ -132,6 +132,7 @@ addEventListener('unhandledrejection', e => { const b = document.getElementById(
     <section><h2>Colour</h2><div id="g-colour" style="display:flex;flex-direction:column;gap:6px"></div></section>
     <section><h2>Motion</h2><div id="g-motion" style="display:flex;flex-direction:column;gap:6px"></div>
       <label class="tog"><input type="checkbox" id="auto"> Auto levels</label>
+      <label class="tog"><input type="checkbox" id="smooth"> Keep it smooth on slow devices</label>
     </section>
     <section>
       <h2>Save</h2>

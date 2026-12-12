@@ -41,7 +41,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const DEFAULTS = {
   mode: reduced ? 0 : 2, size: 11, speed: 1, amount: 0.6, crisp: 2.2, contrast: 1.4, bright: 1.05, gamma: 0.7,
   vivid: 0.55, bgfill: 0.1, glow: 0.6, vig: 0.35, life: 0.35, set: 'full', palette: 'image', font: 'JetBrains Mono',
-  auto: true, paused: false, sample: 'moon', style: 0, accent: 0, lean: 0.15, look: 'classic',
+  auto: true, smooth: true, paused: false, sample: 'moon', style: 0, accent: 0, lean: 0.15, look: 'classic',
 };
 let S = { ...DEFAULTS };
 try { Object.assign(S, JSON.parse(localStorage.getItem('rust-ascii') || '{}')); } catch {}
@@ -124,7 +124,7 @@ function layout() {
   const dpr = Math.min(devicePixelRatio || 1, 2);
   const W = Math.max(1, Math.round(stage.clientWidth * dpr)), H = Math.max(1, Math.round(stage.clientHeight * dpr));
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-  let size = S.size;
+  let size = S.size + boost;
   ch = Math.max(4, Math.round(size * dpr));
   const cwOf = h => Math.max(2, Math.round(S.style === 2 ? h * 0.72 : h / LINE * advRatio)); // strokes use squarer cells
   cw = cwOf(ch);
@@ -154,7 +154,13 @@ function setImageData(w, h, data) {
 
 async function loadBitmap(src) {
   const MAX = 1600;
-  const bm = src instanceof ImageBitmap ? src : await createImageBitmap(src);
+  let bm = src instanceof ImageBitmap ? src : await createImageBitmap(src);
+  if (bm.width * bm.height > 40e6 && !(src instanceof ImageBitmap)) {
+    // Very large photos: let the browser resize while decoding again, to save memory.
+    const k = MAX / Math.max(bm.width, bm.height), w = bm.width, h = bm.height;
+    bm.close?.();
+    bm = await createImageBitmap(src, { resizeWidth: Math.round(w * k), resizeHeight: Math.round(h * k), resizeQuality: 'high' });
+  }
   const k = Math.min(1, MAX / Math.max(bm.width, bm.height));
   const w = Math.max(1, Math.round(bm.width * k)), h = Math.max(1, Math.round(bm.height * k));
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
@@ -207,14 +213,27 @@ function markCamera(on) {
   $('#flip').hidden = !on;
 }
 
+// Plain reasons for files that can't be used, instead of a crash or nothing.
+function fileProblem(file) {
+  const name = file.name.toLowerCase();
+  if (file.size === 0) return 'That file is empty.';
+  if (file.size > 1024 ** 3) return 'That file is over 1 GB. Try a smaller copy.';
+  if (/\.(heic|heif)$/.test(name) && !/safari/i.test(navigator.userAgent.replace(/chrome|crios|android/ig, ''))) return 'This browser cannot read HEIC photos. Save it as JPEG first, or open the page in Safari.';
+  if (file.type && !/^(image|video)\//.test(file.type)) return "That isn't a picture or a video.";
+  return '';
+}
+
 async function loadFile(file) {
   if (!file) return;
+  const problem = fileProblem(file);
+  if (problem) { note(problem); return; }
   try {
-    if (file.type.startsWith('video/')) {
+    if (file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name)) {
       stopVideo();
       video = document.createElement('video');
       Object.assign(video, { muted: true, loop: true, playsInline: true, src: URL.createObjectURL(file) });
-      await video.play();
+      await Promise.race([video.play(), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 8000))]);
+      if (!video.videoWidth) throw new Error('no picture');
       videoCanvas(720);
       S.sample = '';
     } else {
@@ -224,7 +243,8 @@ async function loadFile(file) {
     note(`Loaded ${file.name}`);
     markSamples();
   } catch (e) {
-    note("That file couldn't be read as an image or video.");
+    stopVideo();
+    note(/video/.test(file.type) ? "This browser can't play that video. MP4 (H.264) and WebM work almost everywhere." : "That file couldn't be read as a picture. JPEG, PNG, WebP, GIF and AVIF work.");
   }
 }
 
@@ -244,8 +264,8 @@ function pumpVideo(force) {
 async function loadSample(id) {
   const url = SAMPLES[id]; if (!url) return;
   stopVideo();
-  const im = new Image(); im.src = url; await im.decode();
-  await loadBitmap(im);
+  const im = new Image(); im.src = url;
+  try { await im.decode(); await loadBitmap(im); } catch { note('That sample did not load. Check the connection and try again.'); return; }
   S.sample = id; markSamples(); save();
 }
 
@@ -300,7 +320,21 @@ stage.addEventListener('pointerdown', e => {
 // ------------------------------------------------------------------ loop
 let switching = false;
 let clock = 0, last = performance.now(), ems = 0, fps = 60, frames = 0, fpsT = last, rendererName = '';
+let tickErr = 0;
 function tick(now) {
+  try { step(now); } catch (e) { if (tickErr++ < 3) console.error(e); needLayout = true; }
+  requestAnimationFrame(tick);
+}
+// Keep it smooth: if the frame rate stays low, characters grow a little (fewer
+// to draw) until it recovers; when there is headroom again they shrink back.
+let boost = 0, slowT = 0, fastT = 0;
+function adapt(now, fps) {
+  if (!S.smooth || S.paused || document.hidden) { slowT = fastT = 0; return; }
+  if (fps < 24) { fastT = 0; if (!slowT) slowT = now; else if (now - slowT > 2500 && boost < 8) { boost++; slowT = 0; needLayout = true; if (boost === 1) note('Characters enlarged a little to keep it smooth'); } }
+  else if (fps > 55 && boost > 0) { slowT = 0; if (!fastT) fastT = now; else if (now - fastT > 6000) { boost--; fastT = 0; needLayout = true; } }
+  else slowT = fastT = 0;
+}
+function step(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (!S.paused) clock += dt * S.speed;
   if (video) pumpVideo(false);
@@ -323,15 +357,14 @@ function tick(now) {
     if (R.lost && !switching) { switching = true; startRenderer('webgl2').then(() => { switching = false; }); }
   }
   frames++;
-  if (now - fpsT > 500) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; showStats(); }
-  requestAnimationFrame(tick);
+  if (now - fpsT > 500) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; showStats(); adapt(now, fps); }
 }
 function drawOpts(o = {}) {
   const pal = PALETTES[S.palette] || PALETTES.image;
   return { cw, ch, ox, oy, cols, rows, acols, glow: pal.noglow ? 0 : S.glow, vig: pal.invert ? S.vig * 0.4 : S.vig, time: clock, bg: pal.bg, style: S.style, ...o };
 }
 function showStats() {
-  statsEl.textContent = `${rendererName} · ${cols}×${rows} = ${(cols * rows).toLocaleString()} characters · engine ${ems.toFixed(2)} ms · ${Math.round(fps)} fps`;
+  statsEl.textContent = `${rendererName} · ${cols}×${rows} = ${(cols * rows).toLocaleString()} characters · engine ${ems.toFixed(2)} ms · ${Math.round(fps)} fps${boost ? ` · +${boost}px for smoothness` : ''}`;
 }
 
 // ------------------------------------------------------------------ renderer
@@ -423,13 +456,14 @@ for (const [g, keys] of Object.entries(GROUPS)) {
 function syncUI() {
   for (const [id, , , , , fmt] of SLIDERS) { $(`#s-${id}`).value = S[id]; $(`#o-${id}`).textContent = fmt(+S[id]); }
   $('#set').value = S.set; $('#palette').value = S.palette; $('#font').value = S.font; $('#style').value = S.style;
-  $('#auto').checked = S.auto; $('#pause').setAttribute('aria-pressed', S.paused); $('#pause').textContent = S.paused ? 'Play' : 'Pause';
+  $('#auto').checked = S.auto; $('#smooth').checked = S.smooth; $('#pause').setAttribute('aria-pressed', S.paused); $('#pause').textContent = S.paused ? 'Play' : 'Pause';
   markModes(); markSamples(); markLooks();
 }
 document.addEventListener('input', e => {
   const m = e.target.id.match(/^s-(\w+)$/); if (!m) return;
   const id = m[1], sl = SLIDERS.find(s => s[0] === id);
   S[id] = +e.target.value; $(`#o-${id}`).textContent = sl[5](S[id]);
+  if (id === 'size') boost = 0;
   if (id === 'size' || id === 'lean') needLayout = true;
   S.look = ''; markLooks();
   pushParams(); save();
@@ -439,6 +473,7 @@ $('#style').addEventListener('change', e => { S.style = +e.target.value; needLay
 $('#font').addEventListener('change', async e => { S.font = e.target.value; try { await document.fonts.load(fontStr(40)); } catch {} needGlyphs = true; save(); });
 $('#palette').addEventListener('change', e => { S.palette = e.target.value; S.look = ''; markLooks(); pushParams(); save(); });
 $('#auto').addEventListener('change', e => { S.auto = e.target.checked; pushParams(); save(); });
+$('#smooth').addEventListener('change', e => { S.smooth = e.target.checked; if (!S.smooth && boost) { boost = 0; needLayout = true; } save(); });
 $('#pause').addEventListener('click', () => { S.paused = !S.paused; syncUI(); });
 $('#reset').addEventListener('click', () => { const keep = { sample: S.sample }; S = { ...DEFAULTS, ...keep }; syncUI(); pushParams(); needGlyphs = true; save(); note('Settings reset'); });
 $('#file').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });

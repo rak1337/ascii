@@ -1238,6 +1238,42 @@ mod tests {
         assert_eq!(out[(16 - 1) * 2] & 0xff, 1, "bright side should be solid");
     }
 
+    /// Odd inputs must never trap: a trap in wasm kills the engine for the page.
+    #[test]
+    fn survives_odd_inputs() {
+        let mut e = Engine::new();
+        // no glyphs and no image yet
+        e.layout(4, 3);
+        for m in 0..10 {
+            e.p[P_MODE] = m as f32;
+            e.frame(1.0);
+        }
+        e.refresh();
+        // one glyph, a 1x1 image, a huge grid over it, every mode and style
+        e.set_glyphs(1, 4, 8, &[255u8; 32]);
+        e.set_image(1, 1, &[200, 10, 30, 255]);
+        for &(c, r) in &[(1usize, 1usize), (300, 1), (1, 200), (64, 40)] {
+            e.layout(c, r);
+            for m in 0..10 {
+                for st in 0..3 {
+                    e.p[P_MODE] = m as f32;
+                    e.p[P_STYLE] = st as f32;
+                    e.frame(m as f32 * 0.7);
+                    e.refresh();
+                }
+            }
+            assert_eq!(e.out().len(), c * r * 2);
+        }
+        // a transparent image and a wide one
+        e.set_image(3, 2, &[0u8; 24]);
+        e.layout(10, 10);
+        e.frame(0.5);
+        let wide: Vec<u8> = (0..2000 * 2 * 4).map(|i| (i % 251) as u8).collect();
+        e.set_image(2000, 2, &wide);
+        e.layout(80, 30);
+        e.frame(2.0);
+    }
+
     #[test]
     fn refresh_matches_layout_for_a_still() {
         let mut e = Engine::new();
