@@ -1,0 +1,376 @@
+// Page controller: loads the Rust/wasm core, feeds it images and glyph
+// shapes, runs the frame loop and hands the cell buffer to the GPU.
+import { makeWebGPU, makeWebGL2, makeCanvas2D } from './render.js';
+
+const $ = s => document.querySelector(s);
+const P = { MODE: 0, SPEED: 1, AMOUNT: 2, CRISP: 3, CONTRAST: 4, BRIGHT: 5, GAMMA: 6, CMODE: 7, VIVID: 8, BGFILL: 9, INVERT: 10, PX: 11, PY: 12, PACT: 13, STOPS: 14, SHIMMER: 23, AUTO: 24, ASPECT: 25, CAMX: 26, CAMY: 27 };
+
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => String.fromCharCode(a + i)).join('');
+const SETS = {
+  full: { name: 'Full ASCII', chars: range(32, 126) },
+  clean: { name: 'Soft', chars: " .,:;'`^-~_=+<>!?|/\\()[]{}icrsvxzoaenumwqpdbkhgyjltfIJLTYZOQCUSXVAKHMNWBRDEPG0123456789#%&$@*" },
+  lines: { name: 'Lines', chars: " .,'`-_~=:;!|/\\()<>^vx+*" },
+  minimal: { name: 'Minimal', chars: ' .:-=+*#%@' },
+  blocks: { name: 'Blocks', chars: ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█░▒▓' },
+};
+const PALETTES = {
+  image: { name: 'Image colour', cmode: 0, bg: [0.027, 0.03, 0.036] },
+  phosphor: { name: 'Phosphor', cmode: 1, bg: [0.01, 0.025, 0.018], stops: [[0.0, 0.08, 0.04], [0.12, 0.85, 0.42], [0.85, 1.0, 0.9]] },
+  amber: { name: 'Amber', cmode: 1, bg: [0.03, 0.018, 0.0], stops: [[0.12, 0.05, 0.0], [1.0, 0.58, 0.1], [1.0, 0.94, 0.78]] },
+  ice: { name: 'Ice', cmode: 1, bg: [0.01, 0.018, 0.04], stops: [[0.02, 0.08, 0.2], [0.32, 0.62, 1.0], [0.92, 0.97, 1.0]] },
+  ember: { name: 'Ember', cmode: 1, bg: [0.03, 0.0, 0.05], stops: [[0.25, 0.02, 0.35], [0.95, 0.25, 0.2], [1.0, 0.92, 0.55]] },
+  paper: { name: 'Ink on paper', cmode: 1, bg: [0.93, 0.9, 0.84], invert: 1, noglow: 1, stops: [[0.2, 0.18, 0.17], [0.14, 0.12, 0.12], [0.05, 0.05, 0.07]] },
+};
+const MODES = ['Still', 'Breathe', 'Flow', 'Ripple', 'Parallax', 'Decode', 'Rain', 'Glitch'];
+const FONTS = ['JetBrains Mono', 'IBM Plex Mono', 'Fira Code', 'Space Mono'];
+const SAMPLES = window.__SAMPLES__ || {};
+
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const DEFAULTS = {
+  mode: reduced ? 0 : 2, size: 11, speed: 1, amount: 0.6, crisp: 2.2, contrast: 1.4, bright: 1.05, gamma: 0.7,
+  vivid: 0.55, bgfill: 0.1, glow: 0.6, vig: 0.35, life: 0.35, set: 'full', palette: 'image', font: 'JetBrains Mono',
+  auto: true, paused: false, sample: 'moon',
+};
+let S = { ...DEFAULTS };
+try { Object.assign(S, JSON.parse(localStorage.getItem('rust-ascii') || '{}')); } catch {}
+S.paused = false;
+const save = () => { try { localStorage.setItem('rust-ascii', JSON.stringify({ ...S, paused: false })); } catch {} };
+
+// ------------------------------------------------------------------ wasm
+const b64 = window.__WASM__;
+const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const X = instance.exports;
+let buf = null, params = null;
+const views = () => {
+  if (buf !== X.memory.buffer) { buf = X.memory.buffer; params = new Float32Array(buf, X.params_ptr(), 32); }
+};
+
+// ------------------------------------------------------------------ DOM
+const stage = $('#stage'), statsEl = $('#stats'), drop = $('#drop');
+let canvas = $('#view');
+let R = null; // renderer
+let cols = 0, rows = 0, cw = 8, ch = 16, ox = 0, oy = 0, acols = 16, chars = SETS.full.chars;
+let advRatio = 0.6;
+let img = null; // { w, h, data } or video
+let video = null, vcan = null, lastVT = -1;
+let needLayout = true, needGlyphs = true;
+
+const fontStr = (px, f = S.font) => `${px}px "${f}", ui-monospace, monospace`;
+const LINE = 1.16;
+
+function measure() {
+  const c = document.createElement('canvas').getContext('2d');
+  c.font = fontStr(100);
+  advRatio = c.measureText('M').width / 100 || 0.6;
+}
+
+// Glyph shape vectors are computed by the Rust core from these bitmaps.
+function buildGlyphs() {
+  chars = SETS[S.set].chars;
+  const F = 40, gh = Math.round(F * LINE), gw = Math.max(4, Math.round(F * advRatio));
+  const cv = document.createElement('canvas'); cv.width = gw; cv.height = gh * chars.length;
+  const c = cv.getContext('2d', { willReadFrequently: true });
+  c.fillStyle = '#000'; c.fillRect(0, 0, cv.width, cv.height);
+  c.fillStyle = '#fff'; c.font = fontStr(F); c.textAlign = 'center'; c.textBaseline = 'middle';
+  [...chars].forEach((g, i) => c.fillText(g, gw / 2, i * gh + gh / 2 + F * 0.04));
+  const px = c.getImageData(0, 0, cv.width, cv.height).data;
+  const ptr = X.glyph_buf(chars.length, gw, gh);
+  views();
+  const dst = new Uint8Array(X.memory.buffer, ptr, gw * gh * chars.length);
+  for (let i = 0; i < dst.length; i++) dst[i] = px[i * 4];
+  X.glyph_commit();
+}
+
+function buildAtlas() {
+  acols = 16;
+  const n = chars.length, arows = Math.ceil(n / acols);
+  const cv = document.createElement('canvas'); cv.width = cw * acols; cv.height = ch * arows;
+  const c = cv.getContext('2d', { willReadFrequently: true });
+  c.fillStyle = '#000'; c.fillRect(0, 0, cv.width, cv.height);
+  const F = ch / LINE;
+  c.fillStyle = '#fff'; c.font = fontStr(F); c.textAlign = 'center'; c.textBaseline = 'middle';
+  [...chars].forEach((g, i) => c.fillText(g, (i % acols) * cw + cw / 2, Math.floor(i / acols) * ch + ch / 2 + F * 0.04));
+  const px = c.getImageData(0, 0, cv.width, cv.height).data;
+  const data = new Uint8Array(cv.width * cv.height);
+  for (let i = 0; i < data.length; i++) data[i] = px[i * 4];
+  R.setAtlas({ width: cv.width, height: cv.height, data, chars: [...chars], font: fontStr(F) });
+}
+
+function layout() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const W = Math.max(1, Math.round(stage.clientWidth * dpr)), H = Math.max(1, Math.round(stage.clientHeight * dpr));
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  let size = S.size;
+  ch = Math.max(4, Math.round(size * dpr));
+  cw = Math.max(2, Math.round(ch / LINE * advRatio));
+  const A = img ? img.w / img.h : 1;
+  const fit = () => {
+    const cmax = Math.floor(W / cw), rmax = Math.floor(H / ch);
+    let c = cmax, r = Math.round(c * cw / (A * ch));
+    if (r > rmax) { r = rmax; c = Math.round(r * ch * A / cw); }
+    return [Math.max(1, c), Math.max(1, r)];
+  };
+  [cols, rows] = fit();
+  while (cols * rows > 110000) { ch += 1; cw = Math.max(2, Math.round(ch / LINE * advRatio)); [cols, rows] = fit(); }
+  ox = Math.floor((W - cols * cw) / 2); oy = Math.floor((H - rows * ch) / 2);
+  views(); params[P.ASPECT] = ch / cw;
+  X.layout(cols, rows);
+  R.setGrid(cols, rows);
+  buildAtlas();
+  needLayout = false;
+}
+
+function setImageData(w, h, data) {
+  const ptr = X.img_buf(w, h);
+  views();
+  new Uint8Array(X.memory.buffer, ptr, w * h * 4).set(data);
+  img = { w, h };
+}
+
+async function loadBitmap(src) {
+  const MAX = 1600;
+  const bm = src instanceof ImageBitmap ? src : await createImageBitmap(src);
+  const k = Math.min(1, MAX / Math.max(bm.width, bm.height));
+  const w = Math.max(1, Math.round(bm.width * k)), h = Math.max(1, Math.round(bm.height * k));
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const c = cv.getContext('2d', { willReadFrequently: true });
+  c.drawImage(bm, 0, 0, w, h);
+  setImageData(w, h, c.getImageData(0, 0, w, h).data);
+  stopVideo();
+  needLayout = true;
+}
+
+function stopVideo() { if (video) { video.pause(); URL.revokeObjectURL(video.src); video = null; } }
+
+async function loadFile(file) {
+  if (!file) return;
+  try {
+    if (file.type.startsWith('video/')) {
+      stopVideo();
+      video = document.createElement('video');
+      Object.assign(video, { muted: true, loop: true, playsInline: true, src: URL.createObjectURL(file) });
+      await video.play();
+      vcan = document.createElement('canvas');
+      const k = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
+      vcan.width = Math.max(1, Math.round(video.videoWidth * k)); vcan.height = Math.max(1, Math.round(video.videoHeight * k));
+      lastVT = -1; pumpVideo(true);
+      S.sample = '';
+    } else {
+      await loadBitmap(file);
+      S.sample = '';
+    }
+    note(`Loaded ${file.name}`);
+    markSamples();
+  } catch (e) {
+    note("That file couldn't be read as an image or video.");
+  }
+}
+
+function pumpVideo(force) {
+  if (!video || video.readyState < 2) return;
+  if (!force && video.currentTime === lastVT) return;
+  lastVT = video.currentTime;
+  const c = vcan.getContext('2d', { willReadFrequently: true });
+  c.drawImage(video, 0, 0, vcan.width, vcan.height);
+  const newSize = !img || img.w !== vcan.width || img.h !== vcan.height;
+  setImageData(vcan.width, vcan.height, c.getImageData(0, 0, vcan.width, vcan.height).data);
+  if (newSize || needLayout) layout(); else X.layout(cols, rows);
+}
+
+async function loadSample(id) {
+  const url = SAMPLES[id]; if (!url) return;
+  const im = new Image(); im.src = url; await im.decode();
+  await loadBitmap(im);
+  S.sample = id; markSamples(); save();
+}
+
+// ------------------------------------------------------------------ params
+function pushParams() {
+  views();
+  const pal = PALETTES[S.palette] || PALETTES.image;
+  params[P.MODE] = S.mode; params[P.SPEED] = 1; params[P.AMOUNT] = S.amount;
+  params[P.CRISP] = S.crisp; params[P.CONTRAST] = S.contrast; params[P.BRIGHT] = S.bright; params[P.GAMMA] = S.gamma;
+  params[P.CMODE] = pal.cmode; params[P.VIVID] = S.vivid; params[P.BGFILL] = S.bgfill;
+  params[P.INVERT] = pal.invert ? 1 : 0; params[P.SHIMMER] = S.life; params[P.AUTO] = S.auto ? 1 : 0;
+  if (pal.stops) pal.stops.forEach((s, i) => { params[P.STOPS + i * 3] = s[0]; params[P.STOPS + i * 3 + 1] = s[1]; params[P.STOPS + i * 3 + 2] = s[2]; });
+  document.documentElement.style.setProperty('--stage', `rgb(${pal.bg.map(v => Math.round(v * 255))})`);
+}
+
+// ------------------------------------------------------------------ pointer
+const ptr = { x: 0, y: 0, active: false, camx: 0, camy: 0, tx: 0, ty: 0 };
+let ripI = 0;
+function gridPos(e) {
+  const r = canvas.getBoundingClientRect(), dpr = canvas.width / r.width;
+  return [((e.clientX - r.left) * dpr - ox) / cw, ((e.clientY - r.top) * dpr - oy) / ch];
+}
+stage.addEventListener('pointermove', e => {
+  const [x, y] = gridPos(e); ptr.x = x; ptr.y = y; ptr.active = true;
+  ptr.tx = Math.max(-1, Math.min(1, (x / cols - 0.5) * 2)); ptr.ty = Math.max(-1, Math.min(1, (y / rows - 0.5) * 2));
+});
+stage.addEventListener('pointerleave', () => { ptr.active = false; });
+stage.addEventListener('pointerdown', e => {
+  const [x, y] = gridPos(e);
+  X.set_ripple(ripI++ % 8, x, y, clock);
+  if (S.mode !== 3 && S.mode !== 4) { /* ripples only show in Ripple mode */ }
+});
+
+// ------------------------------------------------------------------ loop
+let switching = false;
+let clock = 0, last = performance.now(), ems = 0, fps = 60, frames = 0, fpsT = last, rendererName = '';
+function tick(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (!S.paused) clock += dt * S.speed;
+  if (video) pumpVideo(false);
+  if (needGlyphs) { measure(); buildGlyphs(); needGlyphs = false; needLayout = true; }
+  if (needLayout && img) layout();
+  if (img && cols) {
+    views();
+    ptr.camx += ((ptr.active ? ptr.tx : 0) - ptr.camx) * 0.08;
+    ptr.camy += ((ptr.active ? ptr.ty : 0) - ptr.camy) * 0.08;
+    params[P.PX] = ptr.x; params[P.PY] = ptr.y; params[P.PACT] = ptr.active ? 1 : 0;
+    params[P.CAMX] = ptr.camx; params[P.CAMY] = ptr.camy;
+    const t0 = performance.now();
+    X.frame(clock);
+    const t1 = performance.now();
+    ems = ems ? ems * 0.92 + (t1 - t0) * 0.08 : t1 - t0;
+    views();
+    const cells = new Uint32Array(X.memory.buffer, X.out_ptr(), cols * rows * 2);
+    const pal = PALETTES[S.palette] || PALETTES.image;
+    R.draw(cells, { cw, ch, ox, oy, cols, rows, acols, glow: pal.noglow ? 0 : S.glow, vig: pal.invert ? S.vig * 0.4 : S.vig, time: clock, bg: pal.bg });
+    if (R.lost && !switching) { switching = true; startRenderer('webgl2').then(() => { switching = false; }); }
+  }
+  frames++;
+  if (now - fpsT > 500) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; showStats(); }
+  requestAnimationFrame(tick);
+}
+function showStats() {
+  statsEl.textContent = `${rendererName} · ${cols}×${rows} = ${(cols * rows).toLocaleString()} characters · engine ${ems.toFixed(2)} ms · ${Math.round(fps)} fps`;
+}
+
+// ------------------------------------------------------------------ renderer
+async function startRenderer(prefer) {
+  const order = prefer === 'webgl2' ? ['webgl2', 'canvas'] : ['webgpu', 'webgl2', 'canvas'];
+  for (const k of order) {
+    try {
+      // a canvas can hold one context type, so swap in a fresh element
+      if (canvas.dataset.used) { const fresh = canvas.cloneNode(); delete fresh.dataset.used; canvas.replaceWith(fresh); canvas = fresh; }
+      canvas.dataset.used = '1';
+      R = null;
+      R = k === 'webgpu' ? await makeWebGPU(canvas) : k === 'webgl2' ? makeWebGL2(canvas) : makeCanvas2D(canvas);
+      rendererName = R.name;
+      needLayout = true;
+      return;
+    } catch (e) { console.warn(k, e); }
+  }
+}
+
+// ------------------------------------------------------------------ UI
+function note(t) { const n = $('#note'); n.textContent = t; n.classList.add('on'); clearTimeout(note.t); note.t = setTimeout(() => n.classList.remove('on'), 2600); }
+
+function markSamples() {
+  document.querySelectorAll('[data-sample]').forEach(b => b.setAttribute('aria-pressed', b.dataset.sample === S.sample));
+}
+function markModes() {
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.mode === S.mode));
+  $('#modehint').textContent = MODE_HINTS[S.mode];
+}
+const MODE_HINTS = [
+  'Still: the clean conversion, with only the slow twinkle from Life.',
+  'Breathe: a slow luminous swell and drift, like the image is alive.',
+  'Flow: domain-warped noise moves the picture like heat haze or water.',
+  'Ripple: waves from the centre or your pointer. Click to drop a ring.',
+  'Parallax: brightness is read as depth and the view sways. Move the pointer to steer.',
+  'Decode: characters scramble in along a diagonal front, hold, then scramble out.',
+  'Rain: falling streams light the picture as they pass.',
+  'Glitch: torn bands and corrupted characters.',
+];
+
+$('#modes').innerHTML = MODES.map((m, i) => `<button type="button" data-mode="${i}" aria-pressed="false" title="Key ${i + 1}">${m}</button>`).join('');
+$('#modes').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (!b) return; S.mode = +b.dataset.mode; markModes(); pushParams(); save(); });
+
+$('#set').innerHTML = Object.entries(SETS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('');
+$('#palette').innerHTML = Object.entries(PALETTES).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('');
+$('#font').innerHTML = FONTS.map(f => `<option>${f}</option>`).join('');
+
+const SLIDERS = [
+  ['size', 'Character size', 5, 28, 1, v => `${v}px`],
+  ['crisp', 'Edge crispness', 1, 4, 0.05, v => v.toFixed(2)],
+  ['contrast', 'Shape contrast', 1, 3, 0.05, v => v.toFixed(2)],
+  ['bright', 'Brightness', 0.4, 2, 0.01, v => v.toFixed(2)],
+  ['gamma', 'Gamma', 0.3, 2, 0.01, v => v.toFixed(2)],
+  ['vivid', 'Colour lift', 0, 1, 0.01, v => v.toFixed(2)],
+  ['bgfill', 'Background fill', 0, 0.6, 0.01, v => v.toFixed(2)],
+  ['glow', 'Glow', 0, 2, 0.01, v => v.toFixed(2)],
+  ['vig', 'Vignette', 0, 1, 0.01, v => v.toFixed(2)],
+  ['speed', 'Speed', 0, 3, 0.01, v => v.toFixed(2)],
+  ['amount', 'Motion amount', 0, 2, 0.01, v => v.toFixed(2)],
+  ['life', 'Life (twinkle)', 0, 1.5, 0.01, v => v.toFixed(2)],
+];
+const GROUPS = { shape: ['size', 'crisp', 'contrast', 'bright', 'gamma'], colour: ['vivid', 'bgfill', 'glow', 'vig'], motion: ['speed', 'amount', 'life'] };
+for (const [g, keys] of Object.entries(GROUPS)) {
+  $(`#g-${g}`).innerHTML = keys.map(k => {
+    const [id, label, min, max, step] = SLIDERS.find(s => s[0] === k);
+    return `<label class="sl"><span>${label}<output id="o-${id}"></output></span><input type="range" id="s-${id}" min="${min}" max="${max}" step="${step}"></label>`;
+  }).join('');
+}
+function syncUI() {
+  for (const [id, , , , , fmt] of SLIDERS) { $(`#s-${id}`).value = S[id]; $(`#o-${id}`).textContent = fmt(+S[id]); }
+  $('#set').value = S.set; $('#palette').value = S.palette; $('#font').value = S.font;
+  $('#auto').checked = S.auto; $('#pause').setAttribute('aria-pressed', S.paused); $('#pause').textContent = S.paused ? 'Play' : 'Pause';
+  markModes(); markSamples();
+}
+document.addEventListener('input', e => {
+  const m = e.target.id.match(/^s-(\w+)$/); if (!m) return;
+  const id = m[1], sl = SLIDERS.find(s => s[0] === id);
+  S[id] = +e.target.value; $(`#o-${id}`).textContent = sl[5](S[id]);
+  if (id === 'size') needLayout = true;
+  pushParams(); save();
+});
+$('#set').addEventListener('change', e => { S.set = e.target.value; needGlyphs = true; save(); });
+$('#font').addEventListener('change', async e => { S.font = e.target.value; try { await document.fonts.load(fontStr(40)); } catch {} needGlyphs = true; save(); });
+$('#palette').addEventListener('change', e => { S.palette = e.target.value; pushParams(); save(); });
+$('#auto').addEventListener('change', e => { S.auto = e.target.checked; pushParams(); save(); });
+$('#pause').addEventListener('click', () => { S.paused = !S.paused; syncUI(); });
+$('#reset').addEventListener('click', () => { const keep = { sample: S.sample }; S = { ...DEFAULTS, ...keep }; syncUI(); pushParams(); needGlyphs = true; save(); note('Settings reset'); });
+$('#file').addEventListener('change', e => loadFile(e.target.files[0]));
+document.querySelectorAll('[data-sample]').forEach(b => b.addEventListener('click', () => loadSample(b.dataset.sample)));
+$('#copy').addEventListener('click', async () => {
+  views();
+  const cells = new Uint32Array(X.memory.buffer, X.out_ptr(), cols * rows * 2);
+  const cs = [...chars]; let s = '';
+  for (let r = 0; r < rows; r++) { let line = ''; for (let c = 0; c < cols; c++) line += cs[cells[(r * cols + c) * 2] & 255] || ' '; s += line.replace(/\s+$/, '') + '\n'; }
+  try { await navigator.clipboard.writeText(s); note(`Copied ${cols}×${rows} characters as text`); } catch { note('Copy was blocked by the browser here.'); }
+});
+$('#full').addEventListener('click', async () => { try { await stage.requestFullscreen(); } catch { note('Full screen is not allowed here.'); } });
+
+// drag, drop and paste
+let dragN = 0;
+addEventListener('dragenter', e => { e.preventDefault(); dragN++; drop.classList.add('on'); });
+addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; drop.classList.remove('on'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); dragN = 0; drop.classList.remove('on'); loadFile(e.dataTransfer.files[0]); });
+addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) loadFile(f); });
+addEventListener('keydown', e => {
+  if (e.target.closest('input,select,textarea')) return;
+  if (e.key >= '1' && e.key <= '8') { S.mode = +e.key - 1; markModes(); pushParams(); save(); }
+  if (e.key === ' ') { e.preventDefault(); S.paused = !S.paused; syncUI(); }
+});
+new ResizeObserver(() => { needLayout = true; }).observe(stage);
+
+// ------------------------------------------------------------------ boot
+try { await Promise.race([document.fonts.load(fontStr(40)), new Promise(r => setTimeout(r, 2500))]); } catch {}
+await startRenderer();
+syncUI(); pushParams();
+measure(); buildGlyphs(); needGlyphs = false;
+await loadSample(S.sample && SAMPLES[S.sample] ? S.sample : 'moon');
+document.body.classList.add('ready');
+requestAnimationFrame(t => { last = t; tick(t); });
+
+// measured benchmark bars (numbers baked in at build time)
+{
+  const B = window.__BENCH__ || [];
+  const max = Math.max(16.7, ...B.map(b => b.ms));
+  $('#bench').innerHTML = B.map(b => `<div class="bar"><span>${b.label}</span><i style="width:${(b.ms / max * 100).toFixed(1)}%"></i><em>${b.ms.toFixed(1)} ms</em></div>`).join('')
+    + `<div class="bar"><span>60 fps budget</span><i class="muted" style="width:${(16.7 / max * 100).toFixed(1)}%"></i><em>16.7 ms</em></div>`;
+}

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASCII motion engine</title>
+<meta name="claude:search" content="A Rust engine compiled to WebAssembly that turns an uploaded image or short video into animated ASCII art, drawn with WebGPU. Characters are chosen by their shape so edges stay crisp, and eight motion modes such as flow, ripple, parallax, decode and rain bring the picture to life. Dark full-screen canvas with sliders for character size, contrast, colour, glow and motion, plus copy-as-text.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=IBM+Plex+Mono&family=Fira+Code&family=Space+Mono&family=Space+Grotesk:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0c0e;--panel:#131519;--line:#24272d;--ink:#ece9e2;--muted:#9d9a92;--accent:#ff5a36;--stage:#070809}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",system-ui,sans-serif;line-height:1.05;margin:0}
+h1{font-size:clamp(30px,4vw,46px);font-weight:700}
+h2{font-size:15px;font-weight:600;color:var(--ink);margin-bottom:10px}
+p{margin:0}
+header{display:flex;flex-wrap:wrap;gap:8px 32px;align-items:end;justify-content:space-between;padding:18px clamp(16px,3vw,32px) 14px;max-width:1600px;margin:0 auto}
+header p{color:var(--muted);max-width:62ch}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:18px;padding:0 clamp(16px,3vw,32px) 24px;max-width:1600px;margin:0 auto}
+.view{display:flex;flex-direction:column;gap:10px}
+.modes{display:flex;flex-wrap:wrap;gap:6px}
+button,.btn,select{font:inherit;font-size:14px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 14px;cursor:pointer}
+button:hover,.btn:hover{border-color:#3a3e46}
+button[aria-pressed=true]{background:var(--ink);color:#0b0c0e;border-color:var(--ink)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn{display:inline-flex;align-items:center}
+.primary{background:var(--accent);border-color:var(--accent);color:#140703;font-weight:600}
+.primary:hover{border-color:#ff7b5e;background:#ff7b5e}
+#stage{position:relative;height:min(74vh,880px);min-height:360px;background:var(--stage);border-radius:12px;overflow:hidden;touch-action:none;cursor:crosshair}
+#stage:fullscreen{border-radius:0;height:100%}
+#view{position:absolute;inset:0;width:100%;height:100%;display:block}
+#drop,#boot{position:absolute;inset:0;display:grid;place-items:center;font:500 20px "Space Grotesk",sans-serif;pointer-events:none;opacity:0;transition:opacity .2s}
+#drop{background:rgba(255,90,54,.16);border:2px dashed var(--accent);border-radius:12px}
+#drop.on{opacity:1}
+#boot{opacity:1;color:var(--muted);text-align:center;padding:20px}
+.ready #boot{opacity:0}
+#note{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:rgba(10,11,13,.86);border:1px solid var(--line);padding:8px 14px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap;max-width:90%;overflow:hidden;text-overflow:ellipsis}
+#note.on{opacity:1}
+.under{display:flex;flex-wrap:wrap;gap:4px 20px;justify-content:space-between;font-size:14px;color:var(--muted)}
+#stats{font-variant-numeric:tabular-nums}
+.panel{display:flex;flex-direction:column;gap:18px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;align-self:start;max-height:calc(74vh + 60px);overflow:auto}
+.panel section{display:flex;flex-direction:column;gap:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.small{font-size:13px;color:var(--muted)}
+.field{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:8px;align-items:center;font-size:14px}
+select{width:100%;padding:0 10px;font-size:16px}
+.sl{display:flex;flex-direction:column;gap:2px;font-size:14px}
+.sl span{display:flex;justify-content:space-between;color:var(--ink)}
+.sl output{color:var(--muted);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent);height:28px;margin:0}
+.tog{display:flex;gap:10px;align-items:center;font-size:14px;min-height:36px}
+.tog input{width:20px;height:20px;accent-color:var(--accent)}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.how{max-width:1600px;margin:0 auto;padding:28px clamp(16px,3vw,32px) 48px;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px 48px}
+.how h2{font-size:clamp(24px,2.6vw,32px);margin-bottom:14px}
+.steps{display:flex;flex-direction:column;gap:12px;margin:0;padding:0;list-style:none;counter-reset:s}
+.steps li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;color:var(--muted)}
+.steps li b{color:var(--ink);font-weight:600}
+.steps li::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#1c1f24;color:var(--accent);font:600 14px "Space Grotesk",sans-serif}
+.bars{display:flex;flex-direction:column;gap:10px}
+.bar{display:grid;grid-template-columns:9.5em minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:14px}
+.bar i{display:block;height:12px;border-radius:3px;background:var(--accent)}
+.bar i.muted{background:#4a4e57}
+.bar em{font-style:normal;text-align:end;font-variant-numeric:tabular-nums;color:var(--ink)}
+.how .small{margin-top:10px}
+@media(max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.panel{max-height:none}#stage{height:62vh}.how{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){#drop,#note,#boot{transition:none}}
+</style>
+<script>
+addEventListener('error', e => { const b = document.getElementById('boot'); if (b && !document.body.classList.contains('ready')) b.textContent = 'The engine could not start in this browser: ' + (e.message || 'unknown error'); });
+addEventListener('unhandledrejection', e => { const b = document.getElementById('boot'); if (b && !document.body.classList.contains('ready')) b.textContent = 'The engine could not start in this browser: ' + (e.reason && e.reason.message || e.reason); });
+</script>
+</head>
+<body>
+<header>
+  <h1>ASCII motion engine</h1>
+  <p>Drop in a photo or a short video. A Rust engine compiled to WebAssembly picks every character by its shape, and the GPU redraws the whole picture each frame.</p>
+</header>
+<main class="app">
+  <section class="view" aria-label="Preview">
+    <div id="modes" class="modes" role="group" aria-label="Motion mode"></div>
+    <div id="stage"><canvas id="view"></canvas><div id="boot">Starting the engine…</div><div id="drop">Drop to convert</div><div id="note" role="status" aria-live="polite"></div></div>
+    <div class="under"><span id="modehint"></span><span id="stats"></span></div>
+  </section>
+  <aside class="panel" aria-label="Controls">
+    <section>
+      <h2>Image</h2>
+      <label class="btn primary" for="file">Upload image or video</label>
+      <input type="file" id="file" accept="image/*,video/*" hidden>
+      <div class="chips"><button type="button" data-sample="moon">Moon</button><button type="button" data-sample="sunset">Sunset</button><button type="button" data-sample="spheres">Spheres</button></div>
+      <p class="small">Drop or paste a file anywhere. The three samples are drawn by code for this page.</p>
+    </section>
+    <section>
+      <h2>Characters</h2>
+      <label class="field">Set<select id="set"></select></label>
+      <label class="field">Font<select id="font"></select></label>
+      <label class="field">Palette<select id="palette"></select></label>
+    </section>
+    <section><h2>Shape</h2><div id="g-shape" style="display:flex;flex-direction:column;gap:6px"></div></section>
+    <section><h2>Colour</h2><div id="g-colour" style="display:flex;flex-direction:column;gap:6px"></div></section>
+    <section><h2>Motion</h2><div id="g-motion" style="display:flex;flex-direction:column;gap:6px"></div>
+      <label class="tog"><input type="checkbox" id="auto"> Auto levels</label>
+    </section>
+    <div class="actions"><button type="button" id="pause" aria-pressed="false">Pause</button><button type="button" id="copy">Copy as text</button><button type="button" id="full">Full screen</button><button type="button" id="reset">Reset</button></div>
+    <p class="small">Keys 1 to 8 switch motion, space pauses. Click the picture in Ripple mode to drop a ring.</p>
+  </aside>
+</main>
+<section class="how">
+  <div>
+    <h2>Characters chosen by shape, not just brightness</h2>
+    <ol class="steps">
+      <li><span><b>Glyph shapes.</b> Each character in the chosen font is rendered once and measured as ink coverage in a 2 × 3 grid, giving it a six-number shape.</span></li>
+      <li><span><b>Image regions.</b> The picture is averaged into the same 2 × 3 grid under every character cell, so a cell knows where its light sits, not only how bright it is.</span></li>
+      <li><span><b>Crisp edges.</b> Each region is compared with its neighbours just outside the cell and pushed apart, so boundaries snap to <code>/</code>, <code>_</code>, <code>|</code> and friends.</span></li>
+      <li><span><b>Nearest match, cached.</b> The closest character is found once and stored in a 16-million-entry table, so a running animation almost never searches.</span></li>
+      <li><span><b>Motion and draw.</b> Motion moves where each cell samples the picture, with sub-pixel smoothness. Two numbers per cell go straight from WebAssembly memory to the GPU, which draws the characters and their glow in one pass.</span></li>
+    </ol>
+  </div>
+  <div>
+    <h2>Engine time per frame</h2>
+    <div class="bars" id="bench"></div>
+    <p class="small">Measured on the build machine with Node 22 running the same 42 KB WebAssembly file, Flow mode, 60-frame average. Your live number is shown under the picture.</p>
+  </div>
+</section>
+<script>window.__WASM__="%%WASM%%";window.__SAMPLES__=%%SAMPLES%%;window.__BENCH__=%%BENCH%%;</script>
+<script type="module">
+%%APP%%
+</script>
+</body>
+</html>
