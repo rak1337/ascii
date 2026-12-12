@@ -10,6 +10,8 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
 .brand { position: fixed; left: 18px; top: 14px; display: flex; gap: 14px; align-items: baseline; pointer-events: none; text-shadow: 0 0 8px #000, 0 0 2px #000; }
 .brand b { font-weight: 500; letter-spacing: .04em; }
 .status { color: var(--soft); font-size: 12px; }
+.brand .sibling { pointer-events: auto; color: var(--soft); font-size: 12px; text-decoration: none; }
+.brand .sibling:hover { color: inherit; text-decoration: underline; }
 
 .panel { position: fixed; right: 14px; top: 14px; bottom: 14px; width: 292px; overflow: auto; padding: 14px 16px 18px;
   background: var(--glass); border: 1px solid var(--line); border-radius: 12px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);

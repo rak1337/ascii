@@ -17,6 +17,12 @@ Nothing is uploaded.
 
 Keys: `Space` pause, `S` PNG, `C` copy text, `R` record, `H` hide the panel.
 
+## Motion engine
+
+[ascii.rakshak.dev/motion](https://ascii.rakshak.dev/motion) is a second engine, written in Rust and compiled to
+WebAssembly: characters chosen by their shape, ten motion modes, and Tiles and Wind strokes looks. Its source
+and README are in [`motion/`](motion/).
+
 ## How it works
 
 Two WebGL2 passes. The cell pass runs once per character cell: it averages the source over the cell
