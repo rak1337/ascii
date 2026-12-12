@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b0c0e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <script defer src="/update-notice.js"></script>
 <title>ASCII motion engine</title>
 <meta name="claude:search" content="A Rust engine compiled to WebAssembly that turns an uploaded image or short video into animated ASCII art, drawn with WebGPU. Characters are chosen by their shape so edges stay crisp, ten motion modes such as flow, wind, drift, ripple, parallax and rain bring the picture to life, and three drawing styles: plain glyphs, glyphs on tinted tiles, or short strokes that follow the grain of the picture. Dark full-screen canvas with sliders for character size, contrast, colour, glow and motion, plus copy-as-text.">
@@ -54,6 +58,7 @@ select{width:100%;padding:0 10px;font-size:16px}
 input[type=range]{width:100%;accent-color:var(--accent);height:28px;margin:0}
 .tog{display:flex;gap:10px;align-items:center;font-size:14px;min-height:36px}
 .tog input{width:20px;height:20px;accent-color:var(--accent)}
+#text{flex:1 1 0;font:inherit;font-size:16px;color:var(--ink);background:#0d0e11;border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 12px}
 .src{display:flex;flex-wrap:wrap;gap:6px}.src .btn{flex:1 0 100%;justify-content:center}.src button{flex:1}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .how{max-width:1600px;margin:0 auto;padding:28px clamp(16px,3vw,32px) 48px;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px 48px}
@@ -119,6 +124,7 @@ addEventListener('unhandledrejection', e => { const b = document.getElementById(
       <div class="src"><label class="btn primary" for="file">Upload image or video</label><button type="button" id="camera" aria-pressed="false">Camera</button><button type="button" id="flip" hidden title="Switch between front and back camera">Flip</button></div>
       <input type="file" id="file" accept="image/*,video/*" hidden>
       <div class="chips"><button type="button" data-sample="moon">Moon</button><button type="button" data-sample="sunset">Sunset</button><button type="button" data-sample="spheres">Spheres</button><button type="button" data-sample="jelly">Jellyfish</button><button type="button" data-sample="grass">Grass</button></div>
+      <form id="textform" class="src"><input id="text" type="text" maxlength="120" placeholder="Or type a word" aria-label="Text to turn into art" enterkeyhint="go"><button type="submit">Draw</button></form>
       <p class="small">Drop or paste a file anywhere, or use your camera. Nothing is uploaded. The samples are drawn by code for this page.</p>
     </section>
     <section>
@@ -136,7 +142,7 @@ addEventListener('unhandledrejection', e => { const b = document.getElementById(
     </section>
     <section>
       <h2>Save</h2>
-      <div class="actions"><button type="button" id="png">PNG up to 4K</button><button type="button" id="record" aria-pressed="false">Record video</button><button type="button" id="copy">Copy text</button><button type="button" id="txt">Save .txt</button><button type="button" id="html">Coloured HTML</button><button type="button" id="full">Full screen</button></div>
+      <div class="actions"><button type="button" id="png">PNG up to 4K</button><button type="button" id="record" aria-pressed="false">Record video</button><button type="button" id="copy">Copy text</button><button type="button" id="txt">Save .txt</button><button type="button" id="html">Coloured HTML</button><button type="button" id="share">Share settings</button><button type="button" id="full">Full screen</button></div>
     </section>
     <div class="actions"><button type="button" id="pause" aria-pressed="false">Pause</button><button type="button" id="reset">Reset</button></div>
     <p class="small">Keys 1 to 9 and 0 switch motion, space pauses, S saves a PNG, R records, C copies text, F goes full screen. Click or tap the picture in Ripple mode to drop a ring. On a touch screen, pinch the picture to change the character size.</p>

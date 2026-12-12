@@ -43,6 +43,8 @@ if SINGLE:
 else:
     open(os.path.join(DIST, 'ascii_core.wasm'), 'wb').write(wasm)
     wasm_src = f'ascii_core.wasm?v={short(wasm)}'
+    for f in ['manifest.webmanifest', 'icon-192.png', 'icon-512.png']:
+        shutil.copy(os.path.join(HERE, f), os.path.join(DIST, f))
 
 bench_path = os.path.join(HERE, 'bench.json')
 bench = json.load(open(bench_path)) if os.path.exists(bench_path) else []

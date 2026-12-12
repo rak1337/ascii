@@ -269,6 +269,27 @@ async function loadSample(id) {
   S.sample = id; markSamples(); save();
 }
 
+// Text in, art out: words drawn large and bold, then converted like a picture.
+async function loadText(text) {
+  text = text.trim(); if (!text) return;
+  const lines = text.split(/\n/).slice(0, 6).map(l => l.slice(0, 40));
+  const F = 220, pad = 60;
+  const m = document.createElement('canvas').getContext('2d');
+  const font = `800 ${F}px "Space Grotesk", "IBM Plex Sans", system-ui, sans-serif`;
+  m.font = font;
+  const w = Math.ceil(Math.max(...lines.map(l => m.measureText(l).width))) + pad * 2, lh = F * 1.05;
+  const cv = document.createElement('canvas'); cv.width = Math.min(4000, w); cv.height = Math.round(lines.length * lh + pad * 2);
+  const c = cv.getContext('2d');
+  c.fillStyle = '#000'; c.fillRect(0, 0, cv.width, cv.height);
+  const g = c.createLinearGradient(0, 0, cv.width, cv.height);
+  g.addColorStop(0, '#ffd27a'); g.addColorStop(0.5, '#ff7a59'); g.addColorStop(1, '#9b7bff');
+  c.fillStyle = g; c.font = font; c.textBaseline = 'middle'; c.textAlign = 'center';
+  lines.forEach((l, i) => c.fillText(l, cv.width / 2, pad + lh * (i + 0.5), cv.width - pad));
+  stopVideo();
+  await loadBitmap(await createImageBitmap(cv));
+  S.sample = ''; markSamples();
+}
+
 // ------------------------------------------------------------------ params
 function pushParams() {
   views();
@@ -579,6 +600,36 @@ function toggleRecord() {
   note('Recording. Press Stop to save.');
 }
 
+$('#textform').addEventListener('submit', e => { e.preventDefault(); loadText($('#text').value); });
+
+// Share the settings (never the picture) as a link.
+const SHARE_KEYS = ['mode', 'size', 'speed', 'amount', 'crisp', 'contrast', 'bright', 'gamma', 'vivid', 'bgfill', 'glow', 'vig', 'life', 'set', 'palette', 'font', 'auto', 'style', 'accent', 'lean', 'sample'];
+$('#share').addEventListener('click', async () => {
+  const o = {}; for (const k of SHARE_KEYS) if (S[k] !== DEFAULTS[k]) o[k] = S[k];
+  const url = `${location.origin}${location.pathname}#s=${btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+  try {
+    if (coarse && navigator.share) await navigator.share({ url, title: 'ASCII motion' });
+    else { await navigator.clipboard.writeText(url); note('Link copied. It holds the settings, not your picture.'); }
+  } catch (e) { if (e.name !== 'AbortError') prompt('Copy this link', url); }
+});
+function readShared() {
+  const m = location.hash.match(/^#s=([\w-]+)/); if (!m) return;
+  try {
+    const o = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
+    for (const k of SHARE_KEYS) {
+      if (!(k in o) || typeof o[k] !== typeof DEFAULTS[k]) continue;
+      if (k === 'set' && !SETS[o[k]] || k === 'palette' && !PALETTES[o[k]] || k === 'font' && !FONTS.includes(o[k]) || k === 'sample' && o[k] && !SAMPLES[o[k]]) continue;
+      if (typeof o[k] === 'number' && !Number.isFinite(o[k])) continue;
+      S[k] = o[k];
+    }
+    const sl = Object.fromEntries(SLIDERS.map(x => [x[0], x]));
+    for (const k in sl) S[k] = Math.max(sl[k][2], Math.min(sl[k][3], S[k]));
+    S.mode = Math.max(0, Math.min(9, Math.round(S.mode))); S.style = Math.max(0, Math.min(2, Math.round(S.style)));
+    S.look = '';
+    history.replaceState(null, '', location.pathname);
+  } catch {}
+}
+
 $('#png').addEventListener('click', savePNG);
 $('#html').addEventListener('click', saveHTML);
 $('#txt').addEventListener('click', () => deliver(new Blob([asText(currentCells())], { type: 'text/plain' }), `ascii-motion-${stamp()}.txt`));
@@ -603,6 +654,7 @@ addEventListener('keydown', e => {
 new ResizeObserver(() => { needLayout = true; }).observe(stage);
 
 // ------------------------------------------------------------------ boot
+readShared();
 try { await Promise.race([document.fonts.load(fontStr(40)), new Promise(r => setTimeout(r, 2500))]); } catch {}
 await startRenderer();
 syncUI(); pushParams();
