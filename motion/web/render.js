@@ -225,9 +225,10 @@ export function makeWebGL2(canvas) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return t;
   };
-  return {
+  const R = {
     name: 'WebGL2',
     lost: false,
+    dispose() { gl.getExtension('WEBGL_lose_context')?.loseContext(); },
     setAtlas(a) {
       if (atlasTex) gl.deleteTexture(atlasTex);
       gl.activeTexture(gl.TEXTURE1); atlasTex = tex();
@@ -256,6 +257,9 @@ export function makeWebGL2(canvas) {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
   };
+  // A lost context (GPU reset, too many tabs) is rebuilt by the page on the next frame.
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); R.lost = true; });
+  return R;
 }
 
 export function makeCanvas2D(canvas) {

@@ -133,8 +133,12 @@ addEventListener('unhandledrejection', e => { const b = document.getElementById(
     <section><h2>Motion</h2><div id="g-motion" style="display:flex;flex-direction:column;gap:6px"></div>
       <label class="tog"><input type="checkbox" id="auto"> Auto levels</label>
     </section>
-    <div class="actions"><button type="button" id="pause" aria-pressed="false">Pause</button><button type="button" id="copy">Copy as text</button><button type="button" id="full">Full screen</button><button type="button" id="reset">Reset</button></div>
-    <p class="small">Keys 1 to 9 and 0 switch motion, space pauses. Click or tap the picture in Ripple mode to drop a ring. On a touch screen, pinch the picture to change the character size.</p>
+    <section>
+      <h2>Save</h2>
+      <div class="actions"><button type="button" id="png">PNG up to 4K</button><button type="button" id="record" aria-pressed="false">Record video</button><button type="button" id="copy">Copy text</button><button type="button" id="txt">Save .txt</button><button type="button" id="html">Coloured HTML</button><button type="button" id="full">Full screen</button></div>
+    </section>
+    <div class="actions"><button type="button" id="pause" aria-pressed="false">Pause</button><button type="button" id="reset">Reset</button></div>
+    <p class="small">Keys 1 to 9 and 0 switch motion, space pauses, S saves a PNG, R records, C copies text, F goes full screen. Click or tap the picture in Ripple mode to drop a ring. On a touch screen, pinch the picture to change the character size.</p>
   </aside>
 </main>
 <section class="how">

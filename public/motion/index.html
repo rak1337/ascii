@@ -133,8 +133,12 @@ addEventListener('unhandledrejection', e => { const b = document.getElementById(
     <section><h2>Motion</h2><div id="g-motion" style="display:flex;flex-direction:column;gap:6px"></div>
       <label class="tog"><input type="checkbox" id="auto"> Auto levels</label>
     </section>
-    <div class="actions"><button type="button" id="pause" aria-pressed="false">Pause</button><button type="button" id="copy">Copy as text</button><button type="button" id="full">Full screen</button><button type="button" id="reset">Reset</button></div>
-    <p class="small">Keys 1 to 9 and 0 switch motion, space pauses. Click or tap the picture in Ripple mode to drop a ring. On a touch screen, pinch the picture to change the character size.</p>
+    <section>
+      <h2>Save</h2>
+      <div class="actions"><button type="button" id="png">PNG up to 4K</button><button type="button" id="record" aria-pressed="false">Record video</button><button type="button" id="copy">Copy text</button><button type="button" id="txt">Save .txt</button><button type="button" id="html">Coloured HTML</button><button type="button" id="full">Full screen</button></div>
+    </section>
+    <div class="actions"><button type="button" id="pause" aria-pressed="false">Pause</button><button type="button" id="reset">Reset</button></div>
+    <p class="small">Keys 1 to 9 and 0 switch motion, space pauses, S saves a PNG, R records, C copies text, F goes full screen. Click or tap the picture in Ripple mode to drop a ring. On a touch screen, pinch the picture to change the character size.</p>
   </aside>
 </main>
 <section class="how">
@@ -384,9 +388,10 @@ function makeWebGL2(canvas) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return t;
   };
-  return {
+  const R = {
     name: 'WebGL2',
     lost: false,
+    dispose() { gl.getExtension('WEBGL_lose_context')?.loseContext(); },
     setAtlas(a) {
       if (atlasTex) gl.deleteTexture(atlasTex);
       gl.activeTexture(gl.TEXTURE1); atlasTex = tex();
@@ -415,6 +420,9 @@ function makeWebGL2(canvas) {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
   };
+  // A lost context (GPU reset, too many tabs) is rebuilt by the page on the next frame.
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); R.lost = true; });
+  return R;
 }
 
 function makeCanvas2D(canvas) {
@@ -556,7 +564,8 @@ function buildGlyphs() {
   X.glyph_commit();
 }
 
-function buildAtlas() {
+function buildAtlas() { R.setAtlas(atlasFor(cw, ch)); }
+function atlasFor(cw, ch) {
   acols = 16;
   const n = chars.length, arows = Math.ceil(n / acols);
   const cv = document.createElement('canvas'); cv.width = cw * acols; cv.height = ch * arows;
@@ -568,7 +577,7 @@ function buildAtlas() {
   const px = c.getImageData(0, 0, cv.width, cv.height).data;
   const data = new Uint8Array(cv.width * cv.height);
   for (let i = 0; i < data.length; i++) data[i] = px[i * 4];
-  R.setAtlas({ width: cv.width, height: cv.height, data, chars: [...chars], font: fontStr(F) });
+  return { width: cv.width, height: cv.height, data, chars: [...chars], font: fontStr(F) };
 }
 
 function layout() {
@@ -769,13 +778,17 @@ function tick(now) {
     ems = ems ? ems * 0.92 + (t1 - t0) * 0.08 : t1 - t0;
     views();
     const cells = new Uint32Array(X.memory.buffer, X.out_ptr(), cols * rows * 2);
-    const pal = PALETTES[S.palette] || PALETTES.image;
-    R.draw(cells, { cw, ch, ox, oy, cols, rows, acols, glow: pal.noglow ? 0 : S.glow, vig: pal.invert ? S.vig * 0.4 : S.vig, time: clock, bg: pal.bg, style: S.style });
+    R.draw(cells, drawOpts());
+    if (rec) rec.frame();
     if (R.lost && !switching) { switching = true; startRenderer('webgl2').then(() => { switching = false; }); }
   }
   frames++;
   if (now - fpsT > 500) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; showStats(); }
   requestAnimationFrame(tick);
+}
+function drawOpts(o = {}) {
+  const pal = PALETTES[S.palette] || PALETTES.image;
+  return { cw, ch, ox, oy, cols, rows, acols, glow: pal.noglow ? 0 : S.glow, vig: pal.invert ? S.vig * 0.4 : S.vig, time: clock, bg: pal.bg, style: S.style, ...o };
 }
 function showStats() {
   statsEl.textContent = `${rendererName} · ${cols}×${rows} = ${(cols * rows).toLocaleString()} characters · engine ${ems.toFixed(2)} ms · ${Math.round(fps)} fps`;
@@ -787,6 +800,7 @@ async function startRenderer(prefer) {
   for (const k of order) {
     try {
       // a canvas can hold one context type, so swap in a fresh element
+      rec?.stop();
       if (canvas.dataset.used) { const fresh = canvas.cloneNode(); delete fresh.dataset.used; canvas.replaceWith(fresh); canvas = fresh; }
       canvas.dataset.used = '1';
       R = null;
@@ -892,13 +906,7 @@ $('#camera').addEventListener('click', () => (video?.srcObject ? stopVideo() : s
 $('#flip').addEventListener('click', () => startCamera(facing === 'user' ? 'environment' : 'user'));
 document.querySelectorAll('[data-sample]').forEach(b => b.addEventListener('click', () => loadSample(b.dataset.sample)));
 $('#copy').addEventListener('click', async () => {
-  views();
-  const cells = new Uint32Array(X.memory.buffer, X.out_ptr(), cols * rows * 2);
-  const cs = [...chars]; let s = '';
-  // strokes copy as the nearest of - \ | / by angle
-  const ch4 = (a, b) => (b >>> 24) < 13 ? ' ' : '-\\|/'[Math.round((a & 255) / 64) % 4];
-  for (let r = 0; r < rows; r++) { let line = ''; for (let c = 0; c < cols; c++) { const i = (r * cols + c) * 2; line += S.style === 2 ? ch4(cells[i], cells[i + 1]) : cs[cells[i] & 255] || ' '; } s += line.replace(/\s+$/, '') + '\n'; }
-  try { await navigator.clipboard.writeText(s); note(`Copied ${cols}×${rows} characters as text`); } catch { note('Copy was blocked by the browser here.'); }
+  try { await navigator.clipboard.writeText(asText(currentCells())); note(`Copied ${cols}×${rows} characters as text`); } catch { note('Copy was blocked by the browser here.'); }
 });
 // Real full screen where the browser allows it (not on iPhone); otherwise the
 // picture fills the window with an Exit button.
@@ -908,6 +916,98 @@ $('#full').addEventListener('click', async () => {
 });
 $('#exit').addEventListener('click', () => { if (document.fullscreenElement) document.exitFullscreen(); immersive(false); });
 addEventListener('keydown', e => { if (e.key === 'Escape') immersive(false); });
+
+// ------------------------------------------------------------------ export
+const stamp = () => new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+const coarse = matchMedia('(pointer: coarse)').matches;
+async function deliver(blob, name) {
+  // On phones the share sheet is the natural way to save to Photos or send it on.
+  const file = new File([blob], name, { type: blob.type });
+  if (coarse && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function currentCells() { views(); return new Uint32Array(X.memory.buffer, X.out_ptr(), cols * rows * 2).slice(); }
+function asText(cells) {
+  const cs = [...chars]; let s = '';
+  // strokes copy as the nearest of - \ | / by angle
+  const ch4 = (a, b) => (b >>> 24) < 13 ? ' ' : '-\\|/'[Math.round((a & 255) / 64) % 4];
+  for (let r = 0; r < rows; r++) { let line = ''; for (let c = 0; c < cols; c++) { const i = (r * cols + c) * 2; line += S.style === 2 ? ch4(cells[i], cells[i + 1]) : cs[cells[i] & 255] || ' '; } s += line.replace(/\s+$/, '') + '\n'; }
+  return s;
+}
+
+// A still at up to 3840 px on its long side: the same grid redrawn with bigger
+// cells and a glyph atlas drawn at that size, so it is sharp, not upscaled.
+async function savePNG() {
+  if (!cols) return;
+  const cells = currentCells();
+  const k = Math.max(1, Math.min(6, 3840 / Math.max(cols * cw, rows * ch)));
+  const cw2 = Math.round(cw * k), ch2 = Math.round(ch * k);
+  const c2 = document.createElement('canvas'); c2.width = cols * cw2; c2.height = rows * ch2;
+  let R2;
+  try { R2 = makeWebGL2(c2); } catch { R2 = makeCanvas2D(c2); }
+  R2.setGrid(cols, rows); R2.setAtlas(atlasFor(cw2, ch2));
+  R2.draw(cells, drawOpts({ cw: cw2, ch: ch2, ox: 0, oy: 0, vig: 0 }));
+  const blob = await new Promise(r => c2.toBlob(r, 'image/png'));
+  R2.dispose?.();
+  if (!blob) { note('The picture could not be saved here.'); return; }
+  await deliver(blob, `ascii-motion-${stamp()}.png`);
+  note(`Saved ${c2.width}×${c2.height} PNG`);
+}
+
+function saveHTML() {
+  const cells = currentCells(), pal = PALETTES[S.palette] || PALETTES.image, txt = asText(cells).split('\n');
+  const hex = n => '#' + [n & 255, (n >>> 8) & 255, (n >>> 16) & 255].map(v => v.toString(16).padStart(2, '0')).join('');
+  const esc = c => c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '&' ? '&amp;' : c;
+  let body = '';
+  for (let r = 0; r < rows; r++) {
+    let run = '', col = -1;
+    for (let c = 0; c < cols; c++) {
+      const g = txt[r][c] || ' ', fg = cells[(r * cols + c) * 2] >>> 8;
+      if (g !== ' ' && fg !== col) { if (run) body += run + '</span>'; run = `<span style="color:${hex(fg)}">`; col = fg; }
+      run += esc(g);
+    }
+    body += (run ? run + '</span>' : '') + '\n';
+  }
+  const bg = hex(pal.bg.map(v => Math.round(v * 255)).reduce((a, v, i) => a | v << (8 * i), 0));
+  const html = `<!doctype html><meta charset="utf-8"><title>ASCII art</title><style>body{margin:0;background:${bg};display:grid;place-items:center;min-height:100vh}pre{font:${Math.max(6, Math.round(ch / (devicePixelRatio || 1) / 1.16))}px/1.16 ui-monospace,Menlo,Consolas,monospace;margin:24px}</style><pre>${body}</pre>`;
+  deliver(new Blob([html], { type: 'text/html' }), `ascii-motion-${stamp()}.html`);
+}
+
+// Video of the live canvas, up to 60 seconds: WebM where supported, MP4 on Safari.
+let rec = null;
+function toggleRecord() {
+  if (rec) { rec.stop(); return; }
+  if (!canvas.captureStream || !window.MediaRecorder) { note('This browser cannot record the canvas.'); return; }
+  const type = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4;codecs=avc1', 'video/mp4'].find(t => MediaRecorder.isTypeSupported(t));
+  if (!type) { note('This browser cannot record video.'); return; }
+  const stream = canvas.captureStream(60), parts = [];
+  let mr;
+  try { mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 16e6 }); } catch { note('Recording could not start.'); return; }
+  mr.ondataavailable = e => e.data.size && parts.push(e.data);
+  const t0 = performance.now();
+  rec = {
+    stop() { if (mr.state !== 'inactive') mr.stop(); },
+    frame() { if (performance.now() - t0 > 60000) this.stop(); else $('#record').textContent = `Stop (${Math.floor((performance.now() - t0) / 1000)} s)`; },
+  };
+  mr.onstop = () => {
+    stream.getTracks().forEach(t => t.stop());
+    rec = null; $('#record').textContent = 'Record video'; $('#record').setAttribute('aria-pressed', 'false');
+    if (parts.length) deliver(new Blob(parts, { type: type.split(';')[0] }), `ascii-motion-${stamp()}.${type.includes('mp4') ? 'mp4' : 'webm'}`);
+  };
+  mr.start(500);
+  $('#record').setAttribute('aria-pressed', 'true');
+  note('Recording. Press Stop to save.');
+}
+
+$('#png').addEventListener('click', savePNG);
+$('#html').addEventListener('click', saveHTML);
+$('#txt').addEventListener('click', () => deliver(new Blob([asText(currentCells())], { type: 'text/plain' }), `ascii-motion-${stamp()}.txt`));
+$('#record').addEventListener('click', toggleRecord);
 
 // drag, drop and paste
 let dragN = 0;
@@ -920,6 +1020,10 @@ addEventListener('keydown', e => {
   if (e.target.closest('input,select,textarea')) return;
   if (e.key >= '0' && e.key <= '9') { S.mode = (+e.key + 9) % 10; markModes(); pushParams(); save(); }
   if (e.key === ' ') { e.preventDefault(); S.paused = !S.paused; syncUI(); }
+  if (e.key === 's' || e.key === 'S') savePNG();
+  if (e.key === 'r' || e.key === 'R') toggleRecord();
+  if (e.key === 'c' || e.key === 'C') $('#copy').click();
+  if (e.key === 'f' || e.key === 'F') $('#full').click();
 });
 new ResizeObserver(() => { needLayout = true; }).observe(stage);
 
