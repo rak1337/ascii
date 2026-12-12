@@ -54,8 +54,11 @@ const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 const { instance } = await WebAssembly.instantiate(bytes, {});
 const X = instance.exports;
 let buf = null, params = null;
+// Read the pointer first: the first call allocates the engine and can grow memory,
+// which detaches any ArrayBuffer taken before it.
 const views = () => {
-  if (buf !== X.memory.buffer) { buf = X.memory.buffer; params = new Float32Array(buf, X.params_ptr(), 32); }
+  const p = X.params_ptr();
+  if (buf !== X.memory.buffer || !params || params.byteOffset !== p) { buf = X.memory.buffer; params = new Float32Array(buf, p, 32); }
 };
 
 // ------------------------------------------------------------------ DOM
