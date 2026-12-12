@@ -237,7 +237,7 @@ function pumpVideo(force) {
   c.setTransform(1, 0, 0, 1, 0, 0);
   const newSize = !img || img.w !== vcan.width || img.h !== vcan.height;
   setImageData(vcan.width, vcan.height, c.getImageData(0, 0, vcan.width, vcan.height).data);
-  if (newSize || needLayout) layout(); else X.layout(cols, rows);
+  if (newSize || needLayout) layout(); else X.refresh();
 }
 
 async function loadSample(id) {

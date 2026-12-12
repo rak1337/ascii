@@ -155,7 +155,7 @@ addEventListener('unhandledrejection', e => { const b = document.getElementById(
     <p class="small">Measured on the build machine with Node 22 running the same 53 KB WebAssembly file, Flow mode, 60-frame average. Your live number is shown under the picture.</p>
   </div>
 </section>
-<script>window.__WASM__="ascii_core.wasm?v=e30220ab0b";window.__SAMPLES__={"moon": "samples/moon.jpg?v=c9695c72f8", "sunset": "samples/sunset.jpg?v=b4d3ce9b55", "spheres": "samples/spheres.jpg?v=381d4d0bf7", "jelly": "samples/jelly.jpg?v=a011ff94b4", "grass": "samples/grass.jpg?v=017e1ea5da"};window.__BENCH__=[{"label": "120\u00d740 (4,800)", "ms": 0.91}, {"label": "200\u00d770 (14,000)", "ms": 2.7}, {"label": "240\u00d780 (19,200)", "ms": 3.71}, {"label": "320\u00d7110 (35,200)", "ms": 6.49}, {"label": "400\u00d7140 (56,000)", "ms": 10.36}];</script>
+<script>window.__WASM__="ascii_core.wasm?v=f406245b00";window.__SAMPLES__={"moon": "samples/moon.jpg?v=c9695c72f8", "sunset": "samples/sunset.jpg?v=b4d3ce9b55", "spheres": "samples/spheres.jpg?v=381d4d0bf7", "jelly": "samples/jelly.jpg?v=a011ff94b4", "grass": "samples/grass.jpg?v=017e1ea5da"};window.__BENCH__=[{"label": "120\u00d740 (4,800)", "ms": 0.91}, {"label": "200\u00d770 (14,000)", "ms": 2.7}, {"label": "240\u00d780 (19,200)", "ms": 3.71}, {"label": "320\u00d7110 (35,200)", "ms": 6.49}, {"label": "400\u00d7140 (56,000)", "ms": 10.36}];</script>
 <script type="module">
 // GPU renderers for the ASCII cell buffer produced by the Rust core.
 // Each cell is two u32: [glyph | fg rgb << 8], [bg rgb | glyph density << 24].
@@ -689,7 +689,7 @@ function pumpVideo(force) {
   c.setTransform(1, 0, 0, 1, 0, 0);
   const newSize = !img || img.w !== vcan.width || img.h !== vcan.height;
   setImageData(vcan.width, vcan.height, c.getImageData(0, 0, vcan.width, vcan.height).data);
-  if (newSize || needLayout) layout(); else X.layout(cols, rows);
+  if (newSize || needLayout) layout(); else X.refresh();
 }
 
 async function loadSample(id) {

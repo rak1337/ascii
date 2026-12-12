@@ -355,7 +355,7 @@ impl Engine {
         self.rows = rows.max(1);
         self.sw = self.cols * 2;
         self.sh = self.rows * 3;
-        let (sw, sh, iw, ih) = (self.sw, self.sh, self.iw, self.ih);
+        let (sw, sh) = (self.sw, self.sh);
         self.g.clear();
         self.g.resize(sw * sh, [0.0; 4]);
         self.out.clear();
@@ -368,6 +368,26 @@ impl Engine {
                 [unit(h2(c, r ^ 0x5bd1)) * 6.283, 0.7 + unit(h2(r, c ^ 0x1234)) * 1.3]
             })
             .collect();
+        self.fill(true);
+    }
+
+    /// New pixels for the same grid (video and camera frames): reuses every
+    /// buffer, eases the auto levels so they don't flicker, and skips the flow
+    /// field and depth blur unless the current style or mode needs them.
+    pub fn refresh(&mut self) {
+        if self.sw == 0 || self.g.len() != self.sw * self.sh {
+            let (c, r) = (self.cols, self.rows);
+            self.layout(c, r);
+            return;
+        }
+        for v in self.g.iter_mut() {
+            *v = [0.0; 4];
+        }
+        self.fill(false);
+    }
+
+    fn fill(&mut self, full: bool) {
+        let (sw, sh, iw, ih) = (self.sw, self.sh, self.iw, self.ih);
         if iw == 0 || ih == 0 || self.img.len() < iw * ih * 4 {
             return;
         }
@@ -444,8 +464,19 @@ impl Engine {
             lo = 0;
             hi = 255;
         }
-        self.lo = lo as f32 / 255.0;
-        self.hi = (hi as f32 + 1.0) / 255.0;
+        let (nlo, nhi) = (lo as f32 / 255.0, (hi as f32 + 1.0) / 255.0);
+        if full {
+            self.lo = nlo;
+            self.hi = nhi;
+        } else {
+            self.lo += (nlo - self.lo) * 0.15;
+            self.hi += (nhi - self.hi) * 0.15;
+        }
+        let need_flow = full || self.p[P_STYLE] as i32 == 2;
+        let need_depth = full || self.p[P_MODE] as i32 == 4;
+        if !need_flow && !need_depth {
+            return;
+        }
         // Depth guess: heavily blurred luminance at cell resolution.
         let (c, r) = (self.cols, self.rows);
         let mut d = vec![0.0f32; c * r];
@@ -460,7 +491,12 @@ impl Engine {
                 d[y * c + x] = s / 6.0;
             }
         }
-        self.flow = self.flow_field(&d, c, r);
+        if need_flow {
+            self.flow = self.flow_field(&d, c, r);
+        }
+        if !need_depth {
+            return;
+        }
         let rad = ((c.max(r) as f32) * 0.03).max(2.0) as isize;
         for _ in 0..2 {
             d = blur_h(&d, c, r, rad);
@@ -1124,6 +1160,13 @@ pub extern "C" fn layout(cols: u32, rows: u32) -> *const u32 {
     e.out.as_ptr()
 }
 
+/// Re-read the image into the current grid (call after writing a new video frame
+/// of the same size into the image buffer).
+#[no_mangle]
+pub extern "C" fn refresh() {
+    eng().refresh();
+}
+
 #[no_mangle]
 pub extern "C" fn params_ptr() -> *mut f32 {
     eng().p.as_mut_ptr()
@@ -1193,6 +1236,26 @@ mod tests {
         let out = e.out();
         assert_eq!(out[0] & 0xff, 0, "dark side should be blank");
         assert_eq!(out[(16 - 1) * 2] & 0xff, 1, "bright side should be solid");
+    }
+
+    #[test]
+    fn refresh_matches_layout_for_a_still() {
+        let mut e = Engine::new();
+        let (w, h) = (64usize, 48usize);
+        e.iw = w;
+        e.ih = h;
+        e.img = (0..w * h).flat_map(|i| { let v = ((i % w) * 4) as u8; [v, v / 2, 255 - v, 255] }).collect();
+        e.layout(16, 8);
+        let g1 = e.g.clone();
+        let (lo, hi) = (e.lo, e.hi);
+        e.refresh();
+        assert_eq!(e.g.len(), g1.len());
+        for (a, b) in e.g.iter().zip(&g1) {
+            for k in 0..4 {
+                assert!((a[k] - b[k]).abs() < 1e-6);
+            }
+        }
+        assert!((e.lo - lo).abs() < 1e-6 && (e.hi - hi).abs() < 1e-6);
     }
 
     #[test]
