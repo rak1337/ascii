@@ -164,7 +164,47 @@ async function loadBitmap(src) {
   needLayout = true;
 }
 
-function stopVideo() { if (video) { video.pause(); URL.revokeObjectURL(video.src); video = null; } }
+let mirror = false, facing = 'user';
+function stopVideo() {
+  if (!video) return;
+  video.pause();
+  if (video.srcObject) { video.srcObject.getTracks().forEach(t => t.stop()); video.srcObject = null; }
+  else URL.revokeObjectURL(video.src);
+  video = null; mirror = false; markCamera(false);
+}
+function videoCanvas(max) {
+  vcan = document.createElement('canvas');
+  const k = Math.min(1, max / Math.max(video.videoWidth, video.videoHeight));
+  vcan.width = Math.max(1, Math.round(video.videoWidth * k)); vcan.height = Math.max(1, Math.round(video.videoHeight * k));
+  lastVT = -1; pumpVideo(true);
+}
+
+// Live camera: the front camera is mirrored, like a mirror. Nothing leaves the device.
+async function startCamera(face = facing) {
+  if (!navigator.mediaDevices?.getUserMedia) { note(isSecureContext ? 'This browser has no camera access.' : 'The camera needs the page to be opened over https.'); return; }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: face, width: { ideal: 1280 }, height: { ideal: 720 } } });
+  } catch (e) {
+    note(e.name === 'NotAllowedError' ? 'Camera access was declined. You can allow it in the browser\'s site settings.' : e.name === 'NotFoundError' || e.name === 'OverconstrainedError' ? 'No camera was found.' : 'The camera could not be started.');
+    return;
+  }
+  stopVideo();
+  facing = face;
+  video = document.createElement('video');
+  Object.assign(video, { muted: true, playsInline: true, srcObject: stream });
+  try { await video.play(); } catch {}
+  if (!video.videoWidth) await new Promise(r => video.addEventListener('loadeddata', r, { once: true }));
+  mirror = (stream.getVideoTracks()[0]?.getSettings().facingMode || face) !== 'environment';
+  videoCanvas(640);
+  S.sample = ''; markSamples(); markCamera(true);
+  note('Camera on. Nothing is uploaded.');
+}
+function markCamera(on) {
+  const b = $('#camera'); if (!b) return;
+  b.setAttribute('aria-pressed', on); b.textContent = on ? 'Stop camera' : 'Camera';
+  $('#flip').hidden = !on;
+}
 
 async function loadFile(file) {
   if (!file) return;
@@ -174,10 +214,7 @@ async function loadFile(file) {
       video = document.createElement('video');
       Object.assign(video, { muted: true, loop: true, playsInline: true, src: URL.createObjectURL(file) });
       await video.play();
-      vcan = document.createElement('canvas');
-      const k = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
-      vcan.width = Math.max(1, Math.round(video.videoWidth * k)); vcan.height = Math.max(1, Math.round(video.videoHeight * k));
-      lastVT = -1; pumpVideo(true);
+      videoCanvas(720);
       S.sample = '';
     } else {
       await loadBitmap(file);
@@ -195,7 +232,9 @@ function pumpVideo(force) {
   if (!force && video.currentTime === lastVT) return;
   lastVT = video.currentTime;
   const c = vcan.getContext('2d', { willReadFrequently: true });
+  if (mirror) c.setTransform(-1, 0, 0, 1, vcan.width, 0);
   c.drawImage(video, 0, 0, vcan.width, vcan.height);
+  c.setTransform(1, 0, 0, 1, 0, 0);
   const newSize = !img || img.w !== vcan.width || img.h !== vcan.height;
   setImageData(vcan.width, vcan.height, c.getImageData(0, 0, vcan.width, vcan.height).data);
   if (newSize || needLayout) layout(); else X.layout(cols, rows);
@@ -203,6 +242,7 @@ function pumpVideo(force) {
 
 async function loadSample(id) {
   const url = SAMPLES[id]; if (!url) return;
+  stopVideo();
   const im = new Image(); im.src = url; await im.decode();
   await loadBitmap(im);
   S.sample = id; markSamples(); save();
@@ -395,7 +435,9 @@ $('#palette').addEventListener('change', e => { S.palette = e.target.value; S.lo
 $('#auto').addEventListener('change', e => { S.auto = e.target.checked; pushParams(); save(); });
 $('#pause').addEventListener('click', () => { S.paused = !S.paused; syncUI(); });
 $('#reset').addEventListener('click', () => { const keep = { sample: S.sample }; S = { ...DEFAULTS, ...keep }; syncUI(); pushParams(); needGlyphs = true; save(); note('Settings reset'); });
-$('#file').addEventListener('change', e => loadFile(e.target.files[0]));
+$('#file').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
+$('#camera').addEventListener('click', () => (video?.srcObject ? stopVideo() : startCamera()));
+$('#flip').addEventListener('click', () => startCamera(facing === 'user' ? 'environment' : 'user'));
 document.querySelectorAll('[data-sample]').forEach(b => b.addEventListener('click', () => loadSample(b.dataset.sample)));
 $('#copy').addEventListener('click', async () => {
   views();
