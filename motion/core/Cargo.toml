@@ -1,0 +1,19 @@
+[package]
+name = "ascii_core"
+version = "0.1.0"
+edition = "2021"
+description = "Structure-aware image to ASCII engine with motion, compiled to WebAssembly"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# No dependencies on purpose: the wasm is a raw C-ABI module with zero glue,
+# so JavaScript reads the cell buffer straight out of linear memory.
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
