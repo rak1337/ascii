@@ -44,6 +44,9 @@ pub const P_AUTOLEVEL: usize = 24;
 pub const P_ASPECT: usize = 25; // cell height / cell width
 pub const P_CAMX: usize = 26;
 pub const P_CAMY: usize = 27;
+pub const P_STYLE: usize = 28; // 0 glyphs, 1 tiles, 2 strokes (glyph byte = angle)
+pub const P_ACCENT: usize = 29; // share of glyphs that flash an accent colour
+pub const P_LEAN: usize = 30; // resting lean of strokes, -1..1
 
 const LUT_BITS: u32 = 4;
 const LUT_LEVELS: f32 = 16.0;
@@ -85,6 +88,7 @@ pub struct Engine {
     sc: Vec<Scr>,
     fld: Vec<[f32; 3]>,
     twk: Vec<[f32; 2]>, // per-cell twinkle phase and speed
+    flow: Vec<f32>,     // per-cell orientation of local structure (radians, mod pi)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -93,6 +97,7 @@ struct Scr {
     bmod: f32,
     flash: f32,
     over: i32,
+    tilt: f32,
 }
 
 static mut ENGINE: Option<Engine> = None;
@@ -256,6 +261,7 @@ impl Engine {
             sc: Vec::new(),
             fld: Vec::new(),
             twk: Vec::new(),
+            flow: Vec::new(),
         }
     }
 
@@ -454,6 +460,7 @@ impl Engine {
                 d[y * c + x] = s / 6.0;
             }
         }
+        self.flow = self.flow_field(&d, c, r);
         let rad = ((c.max(r) as f32) * 0.03).max(2.0) as isize;
         for _ in 0..2 {
             d = blur_h(&d, c, r, rad);
@@ -469,6 +476,54 @@ impl Engine {
             *v = (*v - dmin) * k;
         }
         self.depth = d;
+    }
+
+    /// Orientation of local structure from a smoothed structure tensor, so
+    /// strokes follow blades, hair and edges. Flat areas fall back to a
+    /// near-vertical resting lean.
+    fn flow_field(&self, lum: &[f32], c: usize, r: usize) -> Vec<f32> {
+        let asp = self.p[P_ASPECT].max(0.5);
+        let at = |x: isize, y: isize| -> f32 {
+            let x = x.clamp(0, c as isize - 1) as usize;
+            let y = y.clamp(0, r as isize - 1) as usize;
+            lum[y * c + x]
+        };
+        let (mut jxx, mut jxy, mut jyy) = (vec![0.0f32; c * r], vec![0.0f32; c * r], vec![0.0f32; c * r]);
+        for y in 0..r as isize {
+            for x in 0..c as isize {
+                let gx = (at(x + 1, y - 1) + 2.0 * at(x + 1, y) + at(x + 1, y + 1)
+                    - at(x - 1, y - 1) - 2.0 * at(x - 1, y) - at(x - 1, y + 1)) * 0.125;
+                let gy = (at(x - 1, y + 1) + 2.0 * at(x, y + 1) + at(x + 1, y + 1)
+                    - at(x - 1, y - 1) - 2.0 * at(x, y - 1) - at(x + 1, y - 1)) * (0.125 / asp);
+                let i = y as usize * c + x as usize;
+                jxx[i] = gx * gx;
+                jxy[i] = gx * gy;
+                jyy[i] = gy * gy;
+            }
+        }
+        let rad = ((c.max(r) as f32) * 0.012).max(2.0) as isize;
+        for _ in 0..2 {
+            jxx = blur_v(&blur_h(&jxx, c, r, rad), c, r, rad);
+            jxy = blur_v(&blur_h(&jxy, c, r, rad), c, r, rad);
+            jyy = blur_v(&blur_h(&jyy, c, r, rad), c, r, rad);
+        }
+        let mean_tr = (0..c * r).map(|i| jxx[i] + jyy[i]).sum::<f32>() / (c * r) as f32 + 1e-6;
+        let rest = core::f32::consts::FRAC_PI_2 + self.p[P_LEAN] * 0.6;
+        let (rc, rs) = ((2.0 * rest).cos(), (2.0 * rest).sin());
+        (0..c * r)
+            .map(|i| {
+                let (a, b, d) = (jxx[i], jxy[i], jyy[i]);
+                let tr = a + d + 1e-6;
+                let coh = (((a - d) * (a - d) + 4.0 * b * b).sqrt() / tr).min(1.0);
+                // gradient orientation (doubled angle), turned 90 degrees
+                let (gc, gs) = ((a - d) / tr, 2.0 * b / tr);
+                // weak structure (flat sky, soft gradients) rests at the default lean
+                let w = coh * coh * (tr / (tr + 0.8 * mean_tr));
+                let vx = -gc * w + rc * (1.0 - w) * 0.8;
+                let vy = -gs * w + rs * (1.0 - w) * 0.8;
+                0.5 * vy.atan2(vx)
+            })
+            .collect()
     }
 
     fn build_tone(&mut self) {
@@ -593,7 +648,7 @@ impl Engine {
         let mut fld = core::mem::take(&mut self.fld);
         let fnx = cols / FSTEP + 2;
         let fny = rows / FSTEP + 2;
-        if matches!(mode, 1 | 2 | 7) {
+        if matches!(mode, 1 | 2 | 7 | 8) {
             fld.resize(fnx * fny, [0.0, 0.0, 1.0]);
             for j in 0..fny {
                 for i in 0..fnx {
@@ -709,6 +764,25 @@ impl Engine {
                             bmod = 0.4;
                         }
                     }
+                    8 => {
+                        // Wind: gusts roll across the picture; strokes lean
+                        // with them (see tilt below).
+                        let f = fld_at(&fld, fnx, fcx, fry);
+                        dx = f[0];
+                        dy = f[1];
+                        bmod = f[2];
+                    }
+                    9 => {
+                        // Drift: a slow swim. The subject bobs, its body
+                        // pulses from the top down and the lower part trails.
+                        let (cx, cy) = (fc * 0.5, fr * 0.45);
+                        let v = fry / fr;
+                        let pulse = fsin(t * 1.5 - v * 2.2);
+                        let k = 0.035 * a * pulse;
+                        dx = (fcx - cx) * k + fsin(t * 0.9 + fry * 0.12 + fcx * 0.015) * a * 1.2 * v * v;
+                        dy = (fry - cy) * k * 0.6 - fsin(t * 0.55) * a * 1.4 / aspect * 2.0;
+                        bmod = 1.0 + 0.1 * a * pulse;
+                    }
                     7 => {
                         // Glitch: torn bands and corrupted glyphs.
                         let band = (r as u32 + (h2(tq6, 3) % 7)) / (2 + h2(tq6, 9) % 5);
@@ -745,6 +819,7 @@ impl Engine {
                         bmod,
                         flash,
                         over,
+                        tilt: if mode == 8 { -dx * 0.55 } else { -dx * 0.25 },
                     };
                 }
             }
@@ -765,6 +840,12 @@ impl Engine {
         };
         let sw_i = sw as isize;
         let sh_i = sh as isize;
+        let style = p[P_STYLE] as u32;
+        let strokes = style == 2;
+        let accent = clamp01(p[P_ACCENT]) * 0.05;
+        let tq05 = floorf(t * 0.7) as u32;
+        const ACC: [[f32; 3]; 3] = [[1.0, 0.84, 0.36], [1.0, 0.52, 0.78], [0.5, 0.95, 1.0]];
+        const ANG_K: f32 = 256.0 / core::f32::consts::PI;
         for r in 0..rows {
             for c in 0..cols {
                 let ci = r * cols + c;
@@ -774,7 +855,7 @@ impl Engine {
                     *x = unsafe { *vb.get_unchecked((3 * r + (k >> 1)) * sw + 2 * c + (k & 1)) };
                 }
                 let lmean = (v[0] + v[1] + v[2] + v[3] + v[4] + v[5]) * (1.0 / 6.0);
-                if scr.over < 0 {
+                if scr.over < 0 && !strokes {
                     if do_crisp {
                         // Directional contrast: each region is compared with
                         // the neighbouring regions just outside the cell.
@@ -821,7 +902,12 @@ impl Engine {
                 };
 
                 // ---- glyph lookup (cached)
-                let glyph = if scr.over >= 0 {
+                let glyph = if strokes {
+                    // Strokes: the glyph byte carries the stroke angle.
+                    let th = *self.flow.get(ci).unwrap_or(&core::f32::consts::FRAC_PI_2) + scr.tilt.max(-1.1).min(1.1);
+                    let q = th * ANG_K;
+                    (q - 256.0 * floorf(q / 256.0)) as u32 as u8
+                } else if scr.over >= 0 {
                     scr.over as u8
                 } else {
                     let mut key = 0usize;
@@ -876,8 +962,23 @@ impl Engine {
                     bb_ = gb * bgfill;
                 }
                 let fl = scr.flash;
-                let (fr2, fg2, fb2) = (fr_ + (1.0 - fr_) * fl, fg_ + (1.0 - fg_) * fl, fb_ + (1.0 - fb_) * fl);
-                let dens = unsafe { *self.dens.get_unchecked(glyph as usize) } as u32;
+                let (mut fr2, mut fg2, mut fb2) = (fr_ + (1.0 - fr_) * fl, fg_ + (1.0 - fg_) * fl, fb_ + (1.0 - fb_) * fl);
+                let dens = if strokes {
+                    (clamp01(lmean) * 255.0) as u32
+                } else {
+                    (*self.dens.get(glyph as usize).unwrap_or(&0)) as u32
+                };
+                if accent > 0.0 && dens > 60 {
+                    // A few glyphs at a time take an accent colour for a moment.
+                    let h = h2(h2(c as u32, r as u32), tq05 + (c as u32 & 3));
+                    if unit(h) < accent {
+                        let a3 = ACC[(h >> 16) as usize % 3];
+                        let lum = (0.4 + 0.6 * (fr2.max(fg2).max(fb2))).min(1.0);
+                        fr2 = a3[0] * lum;
+                        fg2 = a3[1] * lum;
+                        fb2 = a3[2] * lum;
+                    }
+                }
                 unsafe {
                     *self.out.get_unchecked_mut(ci * 2) = glyph as u32 | (pack(fr2, fg2, fb2, 0) << 8);
                     *self.out.get_unchecked_mut(ci * 2 + 1) = pack(br_, bg_, bb_, dens);
@@ -912,6 +1013,13 @@ fn field(mode: u32, x: f32, y: f32, t: f32, a: f32, aspect: f32) -> [f32; 3] {
             let n2 = vnoise(x * f + 17.0, y * f * aspect, tt)
                 + 0.5 * vnoise(x * f * 2.3 + 3.0, y * f * 2.3 * aspect, tt * 1.7 + 9.0);
             [a * 2.6 * n1, a * 1.3 * n2, 1.0 + 0.07 * a * n1]
+        }
+        8 => {
+            // Wind: travelling gusts, stronger where the noise says so.
+            let g = 0.5 + 0.5 * vnoise(x * 0.03 - t * 0.3, y * 0.05 * aspect, t * 0.1);
+            let ph = x * 0.07 + y * 0.025 * aspect - t * 1.9 + g * 2.5;
+            let s = (fsin(ph) * 0.65 + fsin(ph * 0.53 + 1.7) * 0.35) * (0.35 + 0.9 * g);
+            [-(s + 0.35) * a * 1.1, s.abs() * a * 0.12, 1.0 + 0.16 * a * s]
         }
         _ => [0.0, 0.0, 1.0 + 0.06 * vnoise(x * 0.05, y * 0.09, t * 0.2)],
     }
@@ -1085,5 +1193,36 @@ mod tests {
         let out = e.out();
         assert_eq!(out[0] & 0xff, 0, "dark side should be blank");
         assert_eq!(out[(16 - 1) * 2] & 0xff, 1, "bright side should be solid");
+    }
+
+    #[test]
+    fn strokes_follow_stripes() {
+        let mut e = Engine::new();
+        let (w, h) = (6, 12);
+        let mut alpha = vec![0u8; 2 * w * h];
+        for v in alpha[w * h..].iter_mut() {
+            *v = 255;
+        }
+        e.set_glyphs(2, w, h, &alpha);
+        // horizontal stripes: strokes should lie flat (angle near 0 or pi)
+        let (iw, ih) = (96, 96);
+        let mut img = vec![0u8; iw * ih * 4];
+        for y in 0..ih {
+            for x in 0..iw {
+                let o = (y * iw + x) * 4;
+                let v = if (y / 6) % 2 == 0 { 230 } else { 20 };
+                img[o..o + 4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+        e.set_image(iw, ih, &img);
+        e.p[P_STYLE] = 2.0;
+        e.p[P_MODE] = 0.0;
+        e.layout(24, 12);
+        e.frame(0.0);
+        let out = e.out();
+        let i = (6 * 24 + 12) * 2;
+        let code = (out[i] & 0xff) as i32;
+        let off = code.min(256 - code);
+        assert!(off < 24, "stroke angle code {code} should be near horizontal");
     }
 }

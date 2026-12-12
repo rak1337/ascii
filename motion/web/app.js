@@ -3,7 +3,7 @@
 import { makeWebGPU, makeWebGL2, makeCanvas2D } from './render.js';
 
 const $ = s => document.querySelector(s);
-const P = { MODE: 0, SPEED: 1, AMOUNT: 2, CRISP: 3, CONTRAST: 4, BRIGHT: 5, GAMMA: 6, CMODE: 7, VIVID: 8, BGFILL: 9, INVERT: 10, PX: 11, PY: 12, PACT: 13, STOPS: 14, SHIMMER: 23, AUTO: 24, ASPECT: 25, CAMX: 26, CAMY: 27 };
+const P = { MODE: 0, SPEED: 1, AMOUNT: 2, CRISP: 3, CONTRAST: 4, BRIGHT: 5, GAMMA: 6, CMODE: 7, VIVID: 8, BGFILL: 9, INVERT: 10, PX: 11, PY: 12, PACT: 13, STOPS: 14, SHIMMER: 23, AUTO: 24, ASPECT: 25, CAMX: 26, CAMY: 27, STYLE: 28, ACCENT: 29, LEAN: 30 };
 
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => String.fromCharCode(a + i)).join('');
 const SETS = {
@@ -11,6 +11,7 @@ const SETS = {
   clean: { name: 'Soft', chars: " .,:;'`^-~_=+<>!?|/\\()[]{}icrsvxzoaenumwqpdbkhgyjltfIJLTYZOQCUSXVAKHMNWBRDEPG0123456789#%&$@*" },
   lines: { name: 'Lines', chars: " .,'`-_~=:;!|/\\()<>^vx+*" },
   minimal: { name: 'Minimal', chars: ' .:-=+*#%@' },
+  tile: { name: 'Tiles', chars: " .'`:;-to%SX@#8" },
   blocks: { name: 'Blocks', chars: ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█░▒▓' },
 };
 const PALETTES = {
@@ -19,9 +20,20 @@ const PALETTES = {
   amber: { name: 'Amber', cmode: 1, bg: [0.03, 0.018, 0.0], stops: [[0.12, 0.05, 0.0], [1.0, 0.58, 0.1], [1.0, 0.94, 0.78]] },
   ice: { name: 'Ice', cmode: 1, bg: [0.01, 0.018, 0.04], stops: [[0.02, 0.08, 0.2], [0.32, 0.62, 1.0], [0.92, 0.97, 1.0]] },
   ember: { name: 'Ember', cmode: 1, bg: [0.03, 0.0, 0.05], stops: [[0.25, 0.02, 0.35], [0.95, 0.25, 0.2], [1.0, 0.92, 0.55]] },
+  jelly: { name: 'Deep sea', cmode: 1, bg: [0.028, 0.036, 0.05], stops: [[0.05, 0.16, 0.22], [0.36, 0.78, 0.8], [0.84, 0.82, 1.0]] },
   paper: { name: 'Ink on paper', cmode: 1, bg: [0.93, 0.9, 0.84], invert: 1, noglow: 1, stops: [[0.2, 0.18, 0.17], [0.14, 0.12, 0.12], [0.05, 0.05, 0.07]] },
 };
-const MODES = ['Still', 'Breathe', 'Flow', 'Ripple', 'Parallax', 'Decode', 'Rain', 'Glitch'];
+const MODES = ['Still', 'Breathe', 'Flow', 'Ripple', 'Parallax', 'Decode', 'Rain', 'Glitch', 'Wind', 'Drift'];
+const STYLES = ['Glyphs', 'Tiles', 'Strokes'];
+// Looks set several controls at once. They only change settings, never the picture you uploaded.
+const LOOKS = {
+  classic: { name: 'Classic', hint: 'Coloured characters chosen by shape, with a soft glow.', sample: 'moon',
+    set: { style: 0, set: 'full', palette: 'image', mode: 2, size: 11, crisp: 2.2, contrast: 1.4, bright: 1.05, gamma: 0.7, vivid: 0.55, bgfill: 0.1, glow: 0.6, vig: 0.35, life: 0.35, amount: 0.6, accent: 0 } },
+  tiles: { name: 'Tiles', hint: 'Each character sits on its own tinted square over a faint grid, drifting slowly, with the odd accent colour.', sample: 'jelly',
+    set: { style: 1, set: 'tile', palette: 'image', mode: 9, size: 13, crisp: 1.8, contrast: 1.25, bright: 1.2, gamma: 0.6, vivid: 0.7, bgfill: 0, glow: 0.3, vig: 0.25, life: 0.55, amount: 0.7, accent: 0.5 } },
+  grass: { name: 'Wind strokes', hint: 'Every cell becomes a short stroke that follows the grain of the picture and sways in rolling gusts.', sample: 'grass',
+    set: { style: 2, set: 'full', palette: 'image', mode: 8, size: 9, crisp: 2.2, contrast: 1.4, bright: 1.2, gamma: 0.85, vivid: 0.6, bgfill: 0.35, glow: 0.15, vig: 0.3, life: 0.1, amount: 0.8, accent: 0, lean: 0.15 } },
+};
 const FONTS = ['JetBrains Mono', 'IBM Plex Mono', 'Fira Code', 'Space Mono'];
 const SAMPLES = window.__SAMPLES__ || {};
 
@@ -29,7 +41,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const DEFAULTS = {
   mode: reduced ? 0 : 2, size: 11, speed: 1, amount: 0.6, crisp: 2.2, contrast: 1.4, bright: 1.05, gamma: 0.7,
   vivid: 0.55, bgfill: 0.1, glow: 0.6, vig: 0.35, life: 0.35, set: 'full', palette: 'image', font: 'JetBrains Mono',
-  auto: true, paused: false, sample: 'moon',
+  auto: true, paused: false, sample: 'moon', style: 0, accent: 0, lean: 0.15, look: 'classic',
 };
 let S = { ...DEFAULTS };
 try { Object.assign(S, JSON.parse(localStorage.getItem('rust-ascii') || '{}')); } catch {}
@@ -103,7 +115,8 @@ function layout() {
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
   let size = S.size;
   ch = Math.max(4, Math.round(size * dpr));
-  cw = Math.max(2, Math.round(ch / LINE * advRatio));
+  const cwOf = h => Math.max(2, Math.round(S.style === 2 ? h * 0.72 : h / LINE * advRatio)); // strokes use squarer cells
+  cw = cwOf(ch);
   const A = img ? img.w / img.h : 1;
   const fit = () => {
     const cmax = Math.floor(W / cw), rmax = Math.floor(H / ch);
@@ -112,7 +125,7 @@ function layout() {
     return [Math.max(1, c), Math.max(1, r)];
   };
   [cols, rows] = fit();
-  while (cols * rows > 110000) { ch += 1; cw = Math.max(2, Math.round(ch / LINE * advRatio)); [cols, rows] = fit(); }
+  while (cols * rows > 110000) { ch += 1; cw = cwOf(ch); [cols, rows] = fit(); }
   ox = Math.floor((W - cols * cw) / 2); oy = Math.floor((H - rows * ch) / 2);
   views(); params[P.ASPECT] = ch / cw;
   X.layout(cols, rows);
@@ -193,6 +206,7 @@ function pushParams() {
   params[P.CRISP] = S.crisp; params[P.CONTRAST] = S.contrast; params[P.BRIGHT] = S.bright; params[P.GAMMA] = S.gamma;
   params[P.CMODE] = pal.cmode; params[P.VIVID] = S.vivid; params[P.BGFILL] = S.bgfill;
   params[P.INVERT] = pal.invert ? 1 : 0; params[P.SHIMMER] = S.life; params[P.AUTO] = S.auto ? 1 : 0;
+  params[P.STYLE] = S.style; params[P.ACCENT] = S.accent; params[P.LEAN] = S.lean;
   if (pal.stops) pal.stops.forEach((s, i) => { params[P.STOPS + i * 3] = s[0]; params[P.STOPS + i * 3 + 1] = s[1]; params[P.STOPS + i * 3 + 2] = s[2]; });
   document.documentElement.style.setProperty('--stage', `rgb(${pal.bg.map(v => Math.round(v * 255))})`);
 }
@@ -237,7 +251,7 @@ function tick(now) {
     views();
     const cells = new Uint32Array(X.memory.buffer, X.out_ptr(), cols * rows * 2);
     const pal = PALETTES[S.palette] || PALETTES.image;
-    R.draw(cells, { cw, ch, ox, oy, cols, rows, acols, glow: pal.noglow ? 0 : S.glow, vig: pal.invert ? S.vig * 0.4 : S.vig, time: clock, bg: pal.bg });
+    R.draw(cells, { cw, ch, ox, oy, cols, rows, acols, glow: pal.noglow ? 0 : S.glow, vig: pal.invert ? S.vig * 0.4 : S.vig, time: clock, bg: pal.bg, style: S.style });
     if (R.lost && !switching) { switching = true; startRenderer('webgl2').then(() => { switching = false; }); }
   }
   frames++;
@@ -284,9 +298,26 @@ const MODE_HINTS = [
   'Decode: characters scramble in along a diagonal front, hold, then scramble out.',
   'Rain: falling streams light the picture as they pass.',
   'Glitch: torn bands and corrupted characters.',
+  'Wind: gusts roll across the picture. Best with the Strokes style, where every stroke leans with the wind.',
+  'Drift: a slow swim. The subject bobs and pulses and its lower part trails, like a jellyfish.',
 ];
 
-$('#modes').innerHTML = MODES.map((m, i) => `<button type="button" data-mode="${i}" aria-pressed="false" title="Key ${i + 1}">${m}</button>`).join('');
+$('#modes').innerHTML = MODES.map((m, i) => `<button type="button" data-mode="${i}" aria-pressed="false" title="Key ${(i + 1) % 10}">${m}</button>`).join('');
+$('#looks').innerHTML = Object.entries(LOOKS).map(([k, v]) => `<button type="button" data-look="${k}" aria-pressed="false">${v.name}</button>`).join('');
+$('#style').innerHTML = STYLES.map((n, i) => `<option value="${i}">${n}</option>`).join('');
+function markLooks() {
+  document.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', b.dataset.look === S.look));
+  $('#lookhint').textContent = LOOKS[S.look]?.hint || 'Custom settings.';
+}
+$('#looks').addEventListener('click', async e => {
+  const b = e.target.closest('[data-look]'); if (!b) return;
+  const L = LOOKS[b.dataset.look];
+  const glyphs = L.set.set !== S.set;
+  Object.assign(S, L.set); S.look = b.dataset.look;
+  syncUI(); pushParams(); needLayout = true; if (glyphs) needGlyphs = true;
+  if (S.sample && SAMPLES[L.sample]) await loadSample(L.sample); // keep an uploaded picture
+  save();
+});
 $('#modes').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (!b) return; S.mode = +b.dataset.mode; markModes(); pushParams(); save(); });
 
 $('#set').innerHTML = Object.entries(SETS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('');
@@ -306,8 +337,10 @@ const SLIDERS = [
   ['speed', 'Speed', 0, 3, 0.01, v => v.toFixed(2)],
   ['amount', 'Motion amount', 0, 2, 0.01, v => v.toFixed(2)],
   ['life', 'Life (twinkle)', 0, 1.5, 0.01, v => v.toFixed(2)],
+  ['accent', 'Accent glyphs', 0, 1, 0.01, v => v.toFixed(2)],
+  ['lean', 'Stroke lean', -1, 1, 0.01, v => v.toFixed(2)],
 ];
-const GROUPS = { shape: ['size', 'crisp', 'contrast', 'bright', 'gamma'], colour: ['vivid', 'bgfill', 'glow', 'vig'], motion: ['speed', 'amount', 'life'] };
+const GROUPS = { shape: ['size', 'crisp', 'contrast', 'bright', 'gamma', 'lean'], colour: ['vivid', 'bgfill', 'glow', 'vig', 'accent'], motion: ['speed', 'amount', 'life'] };
 for (const [g, keys] of Object.entries(GROUPS)) {
   $(`#g-${g}`).innerHTML = keys.map(k => {
     const [id, label, min, max, step] = SLIDERS.find(s => s[0] === k);
@@ -316,20 +349,22 @@ for (const [g, keys] of Object.entries(GROUPS)) {
 }
 function syncUI() {
   for (const [id, , , , , fmt] of SLIDERS) { $(`#s-${id}`).value = S[id]; $(`#o-${id}`).textContent = fmt(+S[id]); }
-  $('#set').value = S.set; $('#palette').value = S.palette; $('#font').value = S.font;
+  $('#set').value = S.set; $('#palette').value = S.palette; $('#font').value = S.font; $('#style').value = S.style;
   $('#auto').checked = S.auto; $('#pause').setAttribute('aria-pressed', S.paused); $('#pause').textContent = S.paused ? 'Play' : 'Pause';
-  markModes(); markSamples();
+  markModes(); markSamples(); markLooks();
 }
 document.addEventListener('input', e => {
   const m = e.target.id.match(/^s-(\w+)$/); if (!m) return;
   const id = m[1], sl = SLIDERS.find(s => s[0] === id);
   S[id] = +e.target.value; $(`#o-${id}`).textContent = sl[5](S[id]);
-  if (id === 'size') needLayout = true;
+  if (id === 'size' || id === 'lean') needLayout = true;
+  S.look = ''; markLooks();
   pushParams(); save();
 });
-$('#set').addEventListener('change', e => { S.set = e.target.value; needGlyphs = true; save(); });
+$('#set').addEventListener('change', e => { S.set = e.target.value; needGlyphs = true; S.look = ''; markLooks(); save(); });
+$('#style').addEventListener('change', e => { S.style = +e.target.value; needLayout = true; S.look = ''; markLooks(); pushParams(); save(); });
 $('#font').addEventListener('change', async e => { S.font = e.target.value; try { await document.fonts.load(fontStr(40)); } catch {} needGlyphs = true; save(); });
-$('#palette').addEventListener('change', e => { S.palette = e.target.value; pushParams(); save(); });
+$('#palette').addEventListener('change', e => { S.palette = e.target.value; S.look = ''; markLooks(); pushParams(); save(); });
 $('#auto').addEventListener('change', e => { S.auto = e.target.checked; pushParams(); save(); });
 $('#pause').addEventListener('click', () => { S.paused = !S.paused; syncUI(); });
 $('#reset').addEventListener('click', () => { const keep = { sample: S.sample }; S = { ...DEFAULTS, ...keep }; syncUI(); pushParams(); needGlyphs = true; save(); note('Settings reset'); });
@@ -339,7 +374,9 @@ $('#copy').addEventListener('click', async () => {
   views();
   const cells = new Uint32Array(X.memory.buffer, X.out_ptr(), cols * rows * 2);
   const cs = [...chars]; let s = '';
-  for (let r = 0; r < rows; r++) { let line = ''; for (let c = 0; c < cols; c++) line += cs[cells[(r * cols + c) * 2] & 255] || ' '; s += line.replace(/\s+$/, '') + '\n'; }
+  // strokes copy as the nearest of - \ | / by angle
+  const ch4 = (a, b) => (b >>> 24) < 13 ? ' ' : '-\\|/'[Math.round((a & 255) / 64) % 4];
+  for (let r = 0; r < rows; r++) { let line = ''; for (let c = 0; c < cols; c++) { const i = (r * cols + c) * 2; line += S.style === 2 ? ch4(cells[i], cells[i + 1]) : cs[cells[i] & 255] || ' '; } s += line.replace(/\s+$/, '') + '\n'; }
   try { await navigator.clipboard.writeText(s); note(`Copied ${cols}×${rows} characters as text`); } catch { note('Copy was blocked by the browser here.'); }
 });
 $('#full').addEventListener('click', async () => { try { await stage.requestFullscreen(); } catch { note('Full screen is not allowed here.'); } });
@@ -353,7 +390,7 @@ addEventListener('drop', e => { e.preventDefault(); dragN = 0; drop.classList.re
 addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) loadFile(f); });
 addEventListener('keydown', e => {
   if (e.target.closest('input,select,textarea')) return;
-  if (e.key >= '1' && e.key <= '8') { S.mode = +e.key - 1; markModes(); pushParams(); save(); }
+  if (e.key >= '0' && e.key <= '9') { S.mode = (+e.key + 9) % 10; markModes(); pushParams(); save(); }
   if (e.key === ' ') { e.preventDefault(); S.paused = !S.paused; syncUI(); }
 });
 new ResizeObserver(() => { needLayout = true; }).observe(stage);

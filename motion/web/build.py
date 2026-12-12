@@ -23,7 +23,7 @@ subprocess.run(['wasm-opt', '-O3', '--enable-simd', '--enable-bulk-memory', '--e
 wasm_b64 = base64.b64encode(open(opt, 'rb').read()).decode()
 
 samples = {}
-for n in ['moon', 'sunset', 'spheres']:
+for n in ['moon', 'sunset', 'spheres', 'jelly', 'grass']:
     p = os.path.join(HERE, f'sample-{n}.jpg')
     samples[n] = 'data:image/jpeg;base64,' + base64.b64encode(open(p, 'rb').read()).decode()
 

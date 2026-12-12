@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ASCII motion engine</title>
-<meta name="claude:search" content="A Rust engine compiled to WebAssembly that turns an uploaded image or short video into animated ASCII art, drawn with WebGPU. Characters are chosen by their shape so edges stay crisp, and eight motion modes such as flow, ripple, parallax, decode and rain bring the picture to life. Dark full-screen canvas with sliders for character size, contrast, colour, glow and motion, plus copy-as-text.">
+<meta name="claude:search" content="A Rust engine compiled to WebAssembly that turns an uploaded image or short video into animated ASCII art, drawn with WebGPU. Characters are chosen by their shape so edges stay crisp, ten motion modes such as flow, wind, drift, ripple, parallax and rain bring the picture to life, and three drawing styles: plain glyphs, glyphs on tinted tiles, or short strokes that follow the grain of the picture. Dark full-screen canvas with sliders for character size, contrast, colour, glow and motion, plus copy-as-text.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=IBM+Plex+Mono&family=Fira+Code&family=Space+Mono&family=Space+Grotesk:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -86,14 +86,20 @@ addEventListener('unhandledrejection', e => { const b = document.getElementById(
   </section>
   <aside class="panel" aria-label="Controls">
     <section>
+      <h2>Look</h2>
+      <div class="chips" id="looks" role="group" aria-label="Look"></div>
+      <p class="small" id="lookhint"></p>
+    </section>
+    <section>
       <h2>Image</h2>
       <label class="btn primary" for="file">Upload image or video</label>
       <input type="file" id="file" accept="image/*,video/*" hidden>
-      <div class="chips"><button type="button" data-sample="moon">Moon</button><button type="button" data-sample="sunset">Sunset</button><button type="button" data-sample="spheres">Spheres</button></div>
-      <p class="small">Drop or paste a file anywhere. The three samples are drawn by code for this page.</p>
+      <div class="chips"><button type="button" data-sample="moon">Moon</button><button type="button" data-sample="sunset">Sunset</button><button type="button" data-sample="spheres">Spheres</button><button type="button" data-sample="jelly">Jellyfish</button><button type="button" data-sample="grass">Grass</button></div>
+      <p class="small">Drop or paste a file anywhere. The samples are drawn by code for this page.</p>
     </section>
     <section>
       <h2>Characters</h2>
+      <label class="field">Style<select id="style"></select></label>
       <label class="field">Set<select id="set"></select></label>
       <label class="field">Font<select id="font"></select></label>
       <label class="field">Palette<select id="palette"></select></label>
@@ -104,7 +110,7 @@ addEventListener('unhandledrejection', e => { const b = document.getElementById(
       <label class="tog"><input type="checkbox" id="auto"> Auto levels</label>
     </section>
     <div class="actions"><button type="button" id="pause" aria-pressed="false">Pause</button><button type="button" id="copy">Copy as text</button><button type="button" id="full">Full screen</button><button type="button" id="reset">Reset</button></div>
-    <p class="small">Keys 1 to 8 switch motion, space pauses. Click the picture in Ripple mode to drop a ring.</p>
+    <p class="small">Keys 1 to 9 and 0 switch motion, space pauses. Click the picture in Ripple mode to drop a ring.</p>
   </aside>
 </main>
 <section class="how">
@@ -115,13 +121,14 @@ addEventListener('unhandledrejection', e => { const b = document.getElementById(
       <li><span><b>Image regions.</b> The picture is averaged into the same 2 × 3 grid under every character cell, so a cell knows where its light sits, not only how bright it is.</span></li>
       <li><span><b>Crisp edges.</b> Each region is compared with its neighbours just outside the cell and pushed apart, so boundaries snap to <code>/</code>, <code>_</code>, <code>|</code> and friends.</span></li>
       <li><span><b>Nearest match, cached.</b> The closest character is found once and stored in a 16-million-entry table, so a running animation almost never searches.</span></li>
+      <li><span><b>Three ways to draw.</b> Glyphs draws plain characters. Tiles puts each character on its own tinted square over a faint grid. Strokes turns every cell into a short line that follows the grain of the picture, like blades of grass, and leans with the wind.</span></li>
       <li><span><b>Motion and draw.</b> Motion moves where each cell samples the picture, with sub-pixel smoothness. Two numbers per cell go straight from WebAssembly memory to the GPU, which draws the characters and their glow in one pass.</span></li>
     </ol>
   </div>
   <div>
     <h2>Engine time per frame</h2>
     <div class="bars" id="bench"></div>
-    <p class="small">Measured on the build machine with Node 22 running the same 42 KB WebAssembly file, Flow mode, 60-frame average. Your live number is shown under the picture.</p>
+    <p class="small">Measured on the build machine with Node 22 running the same 53 KB WebAssembly file, Flow mode, 60-frame average. Your live number is shown under the picture.</p>
   </div>
 </section>
 <script>window.__WASM__="%%WASM%%";window.__SAMPLES__=%%SAMPLES%%;window.__BENCH__=%%BENCH%%;</script>

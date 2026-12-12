@@ -34,10 +34,36 @@ fn rgb(x: u32) -> vec3f {
     let nrow = i32(u.grid.y);
     let d = cells[u32(i32(c.y) * ncol + i32(c.x))];
     let g = d.x & 255u;
-    let ac = u32(u.acols);
-    let at = vec2i(i32(g % ac), i32(g / ac)) * vec2i(u.cell) + lp;
-    let a = textureLoad(atlas, at, 0).r;
-    col = mix(u.bg.rgb + rgb(d.y), rgb(d.x >> 8u), a);
+    let st = u32(u.bg.w + 0.5);
+    let fg = rgb(d.x >> 8u);
+    let dn = f32(d.y >> 24u) / 255.0;
+    var base = u.bg.rgb + rgb(d.y);
+    var a = 0.0;
+    if (st == 2u) {
+      // stroke: a rounded line through the cell centre at the cell's angle
+      let ang = f32(g) * (3.14159265 / 256.0);
+      let dir = vec2f(cos(ang), sin(ang));
+      let q = p - (c + 0.5) * u.cell;
+      let ext = 0.5 / max(abs(dir.x) / u.cell.x, abs(dir.y) / u.cell.y);
+      let wpx = max(0.8, u.cell.x * (0.11 + 0.15 * dn));
+      let hl = max(0.0, ext * (0.55 + 0.4 * dn) - wpx);
+      let tp = clamp(dot(q, dir), -hl, hl);
+      a = clamp(wpx - length(q - dir * tp) + 0.5, 0.0, 1.0) * smoothstep(0.03, 0.14, dn);
+    } else {
+      let ac = u32(u.acols);
+      let at = vec2i(i32(g % ac), i32(g / ac)) * vec2i(u.cell) + lp;
+      a = textureLoad(atlas, at, 0).r;
+      if (st == 1u) {
+        // tile: each inked glyph sits on its own tinted square; faint grid lines
+        let lf = p - c * u.cell;
+        if (lf.x < 1.0 || lf.y < 1.0) {
+          base += vec3f(0.028, 0.032, 0.04);
+        } else if (dn > 0.02) {
+          base += fg * (0.05 + 0.3 * dn * dn);
+        }
+      }
+    }
+    col = mix(base, fg, a);
     if (u.glow > 0.0) {
       var gl = vec3f(0.0);
       for (var dy = -1; dy <= 1; dy++) {
@@ -62,7 +88,7 @@ void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)
 const GLSL_FS = `#version 300 es
 precision highp float; precision highp int; precision highp usampler2D;
 uniform usampler2D uCells; uniform sampler2D uAtlas;
-uniform vec2 uRes, uCell, uOff, uGrid; uniform float uAcols, uGlow, uVig; uniform vec3 uBg;
+uniform vec2 uRes, uCell, uOff, uGrid; uniform float uAcols, uGlow, uVig, uStyle; uniform vec3 uBg;
 out vec4 o;
 vec3 rgb(uint x){ return vec3(float(x & 255u), float((x >> 8u) & 255u), float((x >> 16u) & 255u)) / 255.0; }
 void main(){
@@ -71,10 +97,29 @@ void main(){
   if (p.x >= 0.0 && p.y >= 0.0 && p.x < gs.x && p.y < gs.y) {
     vec2 c = floor(p / uCell); ivec2 lp = ivec2(p - c * uCell);
     uvec2 d = texelFetch(uCells, ivec2(c), 0).rg;
-    uint g = d.x & 255u; uint ac = uint(uAcols);
-    ivec2 at = ivec2(int(g % ac), int(g / ac)) * ivec2(uCell) + lp;
-    float a = texelFetch(uAtlas, at, 0).r;
-    col = mix(uBg + rgb(d.y), rgb(d.x >> 8u), a);
+    uint g = d.x & 255u; int st = int(uStyle + 0.5);
+    vec3 fg = rgb(d.x >> 8u); float dn = float(d.y >> 24u) / 255.0;
+    vec3 base = uBg + rgb(d.y); float a = 0.0;
+    if (st == 2) {
+      float ang = float(g) * (3.14159265 / 256.0);
+      vec2 dir = vec2(cos(ang), sin(ang));
+      vec2 q = p - (c + 0.5) * uCell;
+      float ext = 0.5 / max(abs(dir.x) / uCell.x, abs(dir.y) / uCell.y);
+      float wpx = max(0.8, uCell.x * (0.11 + 0.15 * dn));
+      float hl = max(0.0, ext * (0.55 + 0.4 * dn) - wpx);
+      float tp = clamp(dot(q, dir), -hl, hl);
+      a = clamp(wpx - length(q - dir * tp) + 0.5, 0.0, 1.0) * smoothstep(0.03, 0.14, dn);
+    } else {
+      uint ac = uint(uAcols);
+      ivec2 at = ivec2(int(g % ac), int(g / ac)) * ivec2(uCell) + lp;
+      a = texelFetch(uAtlas, at, 0).r;
+      if (st == 1) {
+        vec2 lf = p - c * uCell;
+        if (lf.x < 1.0 || lf.y < 1.0) base += vec3(0.028, 0.032, 0.04);
+        else if (dn > 0.02) base += fg * (0.05 + 0.3 * dn * dn);
+      }
+    }
+    col = mix(base, fg, a);
     if (uGlow > 0.0) {
       vec3 gl = vec3(0.0); ivec2 gi = ivec2(uGrid);
       for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
@@ -140,7 +185,7 @@ export async function makeWebGPU(canvas) {
     },
     draw(cells, U) {
       if (!bind) return;
-      uni.set([canvas.width, canvas.height, U.cw, U.ch, U.ox, U.oy, U.cols, U.rows, U.acols, U.glow, U.vig, U.time, U.bg[0], U.bg[1], U.bg[2], 1]);
+      uni.set([canvas.width, canvas.height, U.cw, U.ch, U.ox, U.oy, U.cols, U.rows, U.acols, U.glow, U.vig, U.time, U.bg[0], U.bg[1], U.bg[2], U.style || 0]);
       device.queue.writeBuffer(ubuf, 0, uni);
       device.queue.writeBuffer(cellBuf, 0, cells.buffer, cells.byteOffset, cells.byteLength);
       const enc = device.createCommandEncoder();
@@ -169,7 +214,7 @@ export function makeWebGL2(canvas) {
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
   gl.useProgram(prog);
   const L = n => gl.getUniformLocation(prog, n);
-  const loc = { cells: L('uCells'), atlas: L('uAtlas'), res: L('uRes'), cell: L('uCell'), off: L('uOff'), grid: L('uGrid'), acols: L('uAcols'), glow: L('uGlow'), vig: L('uVig'), bg: L('uBg') };
+  const loc = { cells: L('uCells'), atlas: L('uAtlas'), res: L('uRes'), cell: L('uCell'), off: L('uOff'), grid: L('uGrid'), acols: L('uAcols'), glow: L('uGlow'), vig: L('uVig'), bg: L('uBg'), style: L('uStyle') };
   gl.uniform1i(loc.cells, 0); gl.uniform1i(loc.atlas, 1);
   gl.bindVertexArray(gl.createVertexArray());
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -206,6 +251,7 @@ export function makeWebGL2(canvas) {
       gl.uniform1f(loc.acols, U.acols);
       gl.uniform1f(loc.glow, U.glow);
       gl.uniform1f(loc.vig, U.vig);
+      gl.uniform1f(loc.style, U.style || 0);
       gl.uniform3f(loc.bg, U.bg[0], U.bg[1], U.bg[2]);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
@@ -227,9 +273,19 @@ export function makeCanvas2D(canvas) {
       for (let r = 0; r < U.rows; r++) for (let c = 0; c < U.cols; c++) {
         const i = (r * U.cols + c) * 2, a = cells[i], b = cells[i + 1];
         const x = U.ox + c * U.cw, y = U.oy + r * U.ch;
+        const dn = (b >>> 24) / 255, fg = `rgb(${(a >>> 8) & 255},${(a >>> 16) & 255},${a >>> 24})`;
         if (b & 0xffffff) { ctx.fillStyle = `rgb(${Math.min(255, bg[0] + (b & 255))},${Math.min(255, bg[1] + ((b >> 8) & 255))},${Math.min(255, bg[2] + ((b >> 16) & 255))})`; ctx.fillRect(x, y, U.cw, U.ch); }
+        if (U.style === 2) {
+          if (dn < 0.05) continue;
+          const ang = (a & 255) * Math.PI / 256, dx = Math.cos(ang), dy = Math.sin(ang);
+          const ext = 0.5 / Math.max(Math.abs(dx) / U.cw, Math.abs(dy) / U.ch) * (0.55 + 0.4 * dn);
+          ctx.strokeStyle = fg; ctx.lineWidth = Math.max(1.6, U.cw * (0.22 + 0.3 * dn)); ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(x + U.cw / 2 - dx * ext, y + U.ch / 2 - dy * ext); ctx.lineTo(x + U.cw / 2 + dx * ext, y + U.ch / 2 + dy * ext); ctx.stroke();
+          continue;
+        }
+        if (U.style === 1 && dn > 0.02) { ctx.globalAlpha = 0.05 + 0.3 * dn * dn; ctx.fillStyle = fg; ctx.fillRect(x + 1, y + 1, U.cw - 1, U.ch - 1); ctx.globalAlpha = 1; }
         const ch = chars[a & 255]; if (!ch || ch === ' ') continue;
-        ctx.fillStyle = `rgb(${(a >>> 8) & 255},${(a >>> 16) & 255},${a >>> 24})`;
+        ctx.fillStyle = fg;
         ctx.fillText(ch, x + U.cw / 2, y + U.ch / 2);
       }
     },
