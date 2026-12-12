@@ -228,12 +228,29 @@ function gridPos(e) {
   const r = canvas.getBoundingClientRect(), dpr = canvas.width / r.width;
   return [((e.clientX - r.left) * dpr - ox) / cw, ((e.clientY - r.top) * dpr - oy) / ch];
 }
+// Two fingers on the picture pinch the character size; one finger steers and drops ripples.
+const touches = new Map();
+let pinch = null;
+function pinchDist() { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; }
+stage.addEventListener('pointerdown', e => {
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size === 2) pinch = { d: pinchDist(), size: S.size };
+}, true);
+const lift = e => { touches.delete(e.pointerId); if (touches.size < 2 && pinch) { pinch = null; save(); } };
+stage.addEventListener('pointerup', lift); stage.addEventListener('pointercancel', lift);
 stage.addEventListener('pointermove', e => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && touches.size === 2) {
+    const size = Math.round(Math.max(5, Math.min(28, pinch.size * pinchDist() / pinch.d)));
+    if (size !== S.size) { S.size = size; needLayout = true; S.look = ''; markLooks(); syncUI(); }
+    return;
+  }
   const [x, y] = gridPos(e); ptr.x = x; ptr.y = y; ptr.active = true;
   ptr.tx = Math.max(-1, Math.min(1, (x / cols - 0.5) * 2)); ptr.ty = Math.max(-1, Math.min(1, (y / rows - 0.5) * 2));
 });
 stage.addEventListener('pointerleave', () => { ptr.active = false; });
 stage.addEventListener('pointerdown', e => {
+  if (touches.size > 1 || e.target.closest('button')) return;
   const [x, y] = gridPos(e);
   X.set_ripple(ripI++ % 8, x, y, clock);
   if (S.mode !== 3 && S.mode !== 4) { /* ripples only show in Ripple mode */ }
@@ -389,7 +406,14 @@ $('#copy').addEventListener('click', async () => {
   for (let r = 0; r < rows; r++) { let line = ''; for (let c = 0; c < cols; c++) { const i = (r * cols + c) * 2; line += S.style === 2 ? ch4(cells[i], cells[i + 1]) : cs[cells[i] & 255] || ' '; } s += line.replace(/\s+$/, '') + '\n'; }
   try { await navigator.clipboard.writeText(s); note(`Copied ${cols}×${rows} characters as text`); } catch { note('Copy was blocked by the browser here.'); }
 });
-$('#full').addEventListener('click', async () => { try { await stage.requestFullscreen(); } catch { note('Full screen is not allowed here.'); } });
+// Real full screen where the browser allows it (not on iPhone); otherwise the
+// picture fills the window with an Exit button.
+function immersive(on) { document.body.classList.toggle('immersive', on); needLayout = true; }
+$('#full').addEventListener('click', async () => {
+  try { if (!stage.requestFullscreen) throw 0; await stage.requestFullscreen(); } catch { immersive(true); }
+});
+$('#exit').addEventListener('click', () => { if (document.fullscreenElement) document.exitFullscreen(); immersive(false); });
+addEventListener('keydown', e => { if (e.key === 'Escape') immersive(false); });
 
 // drag, drop and paste
 let dragN = 0;

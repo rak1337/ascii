@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0c0e">
 <script defer src="/update-notice.js"></script>
 <title>ASCII motion engine</title>
 <meta name="claude:search" content="A Rust engine compiled to WebAssembly that turns an uploaded image or short video into animated ASCII art, drawn with WebGPU. Characters are chosen by their shape so edges stay crisp, ten motion modes such as flow, wind, drift, ripple, parallax and rain bring the picture to life, and three drawing styles: plain glyphs, glyphs on tinted tiles, or short strokes that follow the grain of the picture. Dark full-screen canvas with sliders for character size, contrast, colour, glow and motion, plus copy-as-text.">
@@ -66,7 +67,28 @@ input[type=range]{width:100%;accent-color:var(--accent);height:28px;margin:0}
 .bar i.muted{background:#4a4e57}
 .bar em{font-style:normal;text-align:end;font-variant-numeric:tabular-nums;color:var(--ink)}
 .how .small{margin-top:10px}
-@media(max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.panel{max-height:none}#stage{height:62vh}.how{grid-template-columns:minmax(0,1fr)}}
+#stage{height:min(74dvh,880px)}
+#exit{display:none;position:absolute;top:calc(10px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));z-index:3;background:rgba(10,11,13,.8)}
+body.immersive{overflow:hidden}
+body.immersive #stage{position:fixed;inset:0;height:100dvh;min-height:0;border-radius:0;z-index:20}
+body.immersive #exit{display:block}
+@media(max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.panel{max-height:none}#stage{height:62vh;height:62dvh;min-height:300px}.how{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){
+  header{padding:12px 14px 10px;gap:4px}
+  h1{font-size:26px}
+  header p{font-size:14px;line-height:1.45}
+  .app{padding:0 10px 18px;gap:12px}
+  .modes{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -10px;padding:0 10px 2px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}
+  .modes::-webkit-scrollbar{display:none}
+  .modes button{flex:none;scroll-snap-align:start}
+  #stage{height:58vh;height:58dvh;border-radius:10px}
+  .panel{padding:14px;border-radius:10px}
+  .under{font-size:13px}
+  .how{padding:22px 14px 36px}
+  .bar{grid-template-columns:7.5em minmax(0,1fr) 4em;font-size:13px}
+}
+@media(pointer:coarse){button,.btn,select{min-height:44px}input[type=range]{height:36px}#stage{touch-action:pan-y}}
+body.immersive #stage{touch-action:none}
 @media(prefers-reduced-motion:reduce){#drop,#note,#boot{transition:none}}
 </style>
 <script>
@@ -82,7 +104,7 @@ addEventListener('unhandledrejection', e => { const b = document.getElementById(
 <main class="app">
   <section class="view" aria-label="Preview">
     <div id="modes" class="modes" role="group" aria-label="Motion mode"></div>
-    <div id="stage"><canvas id="view"></canvas><div id="boot">Starting the engine…</div><div id="drop">Drop to convert</div><div id="note" role="status" aria-live="polite"></div></div>
+    <div id="stage"><canvas id="view"></canvas><div id="boot">Starting the engine…</div><div id="drop">Drop to convert</div><div id="note" role="status" aria-live="polite"></div><button type="button" id="exit">Exit full screen</button></div>
     <div class="under"><span id="modehint"></span><span id="stats"></span></div>
   </section>
   <aside class="panel" aria-label="Controls">
@@ -111,7 +133,7 @@ addEventListener('unhandledrejection', e => { const b = document.getElementById(
       <label class="tog"><input type="checkbox" id="auto"> Auto levels</label>
     </section>
     <div class="actions"><button type="button" id="pause" aria-pressed="false">Pause</button><button type="button" id="copy">Copy as text</button><button type="button" id="full">Full screen</button><button type="button" id="reset">Reset</button></div>
-    <p class="small">Keys 1 to 9 and 0 switch motion, space pauses. Click the picture in Ripple mode to drop a ring.</p>
+    <p class="small">Keys 1 to 9 and 0 switch motion, space pauses. Click or tap the picture in Ripple mode to drop a ring. On a touch screen, pinch the picture to change the character size.</p>
   </aside>
 </main>
 <section class="how">
@@ -657,12 +679,29 @@ function gridPos(e) {
   const r = canvas.getBoundingClientRect(), dpr = canvas.width / r.width;
   return [((e.clientX - r.left) * dpr - ox) / cw, ((e.clientY - r.top) * dpr - oy) / ch];
 }
+// Two fingers on the picture pinch the character size; one finger steers and drops ripples.
+const touches = new Map();
+let pinch = null;
+function pinchDist() { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; }
+stage.addEventListener('pointerdown', e => {
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size === 2) pinch = { d: pinchDist(), size: S.size };
+}, true);
+const lift = e => { touches.delete(e.pointerId); if (touches.size < 2 && pinch) { pinch = null; save(); } };
+stage.addEventListener('pointerup', lift); stage.addEventListener('pointercancel', lift);
 stage.addEventListener('pointermove', e => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && touches.size === 2) {
+    const size = Math.round(Math.max(5, Math.min(28, pinch.size * pinchDist() / pinch.d)));
+    if (size !== S.size) { S.size = size; needLayout = true; S.look = ''; markLooks(); syncUI(); }
+    return;
+  }
   const [x, y] = gridPos(e); ptr.x = x; ptr.y = y; ptr.active = true;
   ptr.tx = Math.max(-1, Math.min(1, (x / cols - 0.5) * 2)); ptr.ty = Math.max(-1, Math.min(1, (y / rows - 0.5) * 2));
 });
 stage.addEventListener('pointerleave', () => { ptr.active = false; });
 stage.addEventListener('pointerdown', e => {
+  if (touches.size > 1 || e.target.closest('button')) return;
   const [x, y] = gridPos(e);
   X.set_ripple(ripI++ % 8, x, y, clock);
   if (S.mode !== 3 && S.mode !== 4) { /* ripples only show in Ripple mode */ }
@@ -818,7 +857,14 @@ $('#copy').addEventListener('click', async () => {
   for (let r = 0; r < rows; r++) { let line = ''; for (let c = 0; c < cols; c++) { const i = (r * cols + c) * 2; line += S.style === 2 ? ch4(cells[i], cells[i + 1]) : cs[cells[i] & 255] || ' '; } s += line.replace(/\s+$/, '') + '\n'; }
   try { await navigator.clipboard.writeText(s); note(`Copied ${cols}×${rows} characters as text`); } catch { note('Copy was blocked by the browser here.'); }
 });
-$('#full').addEventListener('click', async () => { try { await stage.requestFullscreen(); } catch { note('Full screen is not allowed here.'); } });
+// Real full screen where the browser allows it (not on iPhone); otherwise the
+// picture fills the window with an Exit button.
+function immersive(on) { document.body.classList.toggle('immersive', on); needLayout = true; }
+$('#full').addEventListener('click', async () => {
+  try { if (!stage.requestFullscreen) throw 0; await stage.requestFullscreen(); } catch { immersive(true); }
+});
+$('#exit').addEventListener('click', () => { if (document.fullscreenElement) document.exitFullscreen(); immersive(false); });
+addEventListener('keydown', e => { if (e.key === 'Escape') immersive(false); });
 
 // drag, drop and paste
 let dragN = 0;
