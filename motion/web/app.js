@@ -49,9 +49,16 @@ S.paused = false;
 const save = () => { try { localStorage.setItem('rust-ascii', JSON.stringify({ ...S, paused: false })); } catch {} };
 
 // ------------------------------------------------------------------ wasm
-const b64 = window.__WASM__;
-const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-const { instance } = await WebAssembly.instantiate(bytes, {});
+// Streamed and compiled while it downloads; falls back to a plain fetch when the
+// server sends the wrong MIME type, and to bytes for the single-file build.
+async function loadWasm(src) {
+  if (src.startsWith('data:')) return WebAssembly.instantiate(Uint8Array.from(atob(src.slice(src.indexOf(',') + 1)), c => c.charCodeAt(0)), {});
+  const res = await fetch(src);
+  if (!res.ok) throw new Error(`the engine file did not load (HTTP ${res.status})`);
+  try { return await WebAssembly.instantiateStreaming(res.clone(), {}); }
+  catch { return WebAssembly.instantiate(await res.arrayBuffer(), {}); }
+}
+const { instance } = await loadWasm(window.__WASM__);
 const X = instance.exports;
 let buf = null, params = null;
 // Read the pointer first: the first call allocates the engine and can grow memory,
