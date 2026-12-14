@@ -65,14 +65,24 @@
   ],
   "redirects": [
     {
+      "source": "/",
+      "destination": "/motion/",
+      "permanent": false
+    },
+    {
       "source": "/motion",
       "destination": "/motion/",
+      "permanent": true
+    },
+    {
+      "source": "/classic/",
+      "destination": "/classic",
       "permanent": true
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|motion/|.*\\.[a-z0-9]+$).*)",
+      "source": "/classic",
       "destination": "/index.html"
     }
   ]

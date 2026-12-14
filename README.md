@@ -3,7 +3,7 @@
 Pictures, video and the camera turned into ASCII art and ASCII motion, in the browser, up to 4K.
 Nothing is uploaded.
 
-**Live:** https://ascii.rakshak.dev
+**Live:** https://ascii.rakshak.dev/classic (the address https://ascii.rakshak.dev opens the motion engine below)
 
 ## What it does
 
@@ -19,7 +19,7 @@ Keys: `Space` pause, `S` PNG, `C` copy text, `R` record, `H` hide the panel.
 
 ## Motion engine
 
-[ascii.rakshak.dev/motion](https://ascii.rakshak.dev/motion) is a second engine, written in Rust and compiled to
+[ascii.rakshak.dev](https://ascii.rakshak.dev) opens the motion engine, a second engine, written in Rust and compiled to
 WebAssembly: characters chosen by their shape, ten motion modes, and Tiles and Wind strokes looks. Its source
 and README are in [`motion/`](motion/).
 
