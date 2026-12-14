@@ -3,10 +3,13 @@
 import { makeWebGPU, makeWebGL2, makeCanvas2D } from './render.js';
 
 const $ = s => document.querySelector(s);
-const P = { MODE: 0, SPEED: 1, AMOUNT: 2, CRISP: 3, CONTRAST: 4, BRIGHT: 5, GAMMA: 6, CMODE: 7, VIVID: 8, BGFILL: 9, INVERT: 10, PX: 11, PY: 12, PACT: 13, STOPS: 14, SHIMMER: 23, AUTO: 24, ASPECT: 25, CAMX: 26, CAMY: 27, STYLE: 28, ACCENT: 29, LEAN: 30 };
+const P = { MODE: 0, SPEED: 1, AMOUNT: 2, CRISP: 3, CONTRAST: 4, BRIGHT: 5, GAMMA: 6, CMODE: 7, VIVID: 8, BGFILL: 9, INVERT: 10, PX: 11, PY: 12, PACT: 13, STOPS: 14, SHIMMER: 23, AUTO: 24, ASPECT: 25, CAMX: 26, CAMY: 27, STYLE: 28, ACCENT: 29, LEAN: 30, EQ: 31, DETAIL: 32, STRUCT: 33, DIFFUSE: 34, SIMPLE: 35 };
 
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => String.fromCharCode(a + i)).join('');
 const SETS = {
+  // Chosen by measurement (motion/bench): a density ramp plus line glyphs for
+  // edges scores best against real photos, and reads as a picture, not as letters.
+  photo: { name: 'Photo (sharpest)', chars: ' .,:;-=+*#%@|/\\_()<>^v[]{}`!lLJ' },
   full: { name: 'Full ASCII', chars: range(32, 126) },
   clean: { name: 'Soft', chars: " .,:;'`^-~_=+<>!?|/\\()[]{}icrsvxzoaenumwqpdbkhgyjltfIJLTYZOQCUSXVAKHMNWBRDEPG0123456789#%&$@*" },
   lines: { name: 'Lines', chars: " .,'`-_~=:;!|/\\()<>^vx+*" },
@@ -27,26 +30,26 @@ const MODES = ['Still', 'Breathe', 'Flow', 'Ripple', 'Parallax', 'Decode', 'Rain
 const STYLES = ['Glyphs', 'Tiles', 'Strokes'];
 // Looks set several controls at once. They only change settings, never the picture you uploaded.
 const LOOKS = {
-  classic: { name: 'Classic', hint: 'Coloured characters chosen by shape, with a soft glow.', sample: 'moon',
-    set: { style: 0, set: 'full', palette: 'image', mode: 2, size: 11, crisp: 2.2, contrast: 1.4, bright: 1.05, gamma: 0.7, vivid: 0.55, bgfill: 0.1, glow: 0.6, vig: 0.35, life: 0.35, amount: 0.6, accent: 0 } },
+  classic: { name: 'Classic', hint: 'Coloured characters chosen by shape, with a soft glow.', sample: 'astronaut',
+    set: { style: 0, set: 'photo', palette: 'image', mode: 2, size: 11, crisp: 1, contrast: 1, bright: 1.05, gamma: 0.8, vivid: 0.55, bgfill: 0.1, glow: 0.6, vig: 0.35, life: 0.25, amount: 0.6, accent: 0, eq: 0.5, detail: 1.2, struct: 0.8 } },
   tiles: { name: 'Tiles', hint: 'Each character sits on its own tinted square over a faint grid, drifting slowly, with the odd accent colour.', sample: 'jelly',
-    set: { style: 1, set: 'tile', palette: 'image', mode: 9, size: 13, crisp: 1.8, contrast: 1.25, bright: 1.2, gamma: 0.6, vivid: 0.7, bgfill: 0, glow: 0.3, vig: 0.25, life: 0.55, amount: 0.7, accent: 0.5 } },
+    set: { style: 1, set: 'tile', palette: 'image', mode: 9, size: 13, crisp: 1.8, contrast: 1.25, bright: 1.2, gamma: 0.6, vivid: 0.7, bgfill: 0, glow: 0.3, vig: 0.25, life: 0.55, amount: 0.7, accent: 0.5, eq: 0.4, detail: 0.8, struct: 0.6 } },
   grass: { name: 'Wind strokes', hint: 'Every cell becomes a short stroke that follows the grain of the picture and sways in rolling gusts.', sample: 'grass',
-    set: { style: 2, set: 'full', palette: 'image', mode: 8, size: 9, crisp: 2.2, contrast: 1.4, bright: 1.2, gamma: 0.85, vivid: 0.6, bgfill: 0.35, glow: 0.15, vig: 0.3, life: 0.1, amount: 0.8, accent: 0, lean: 0.15 } },
+    set: { style: 2, set: 'full', palette: 'image', mode: 8, size: 9, crisp: 2.2, contrast: 1.4, bright: 1.2, gamma: 0.85, vivid: 0.6, bgfill: 0.35, glow: 0.15, vig: 0.3, life: 0.1, amount: 0.8, accent: 0, lean: 0.15, eq: 0.5, detail: 1, struct: 0.8 } },
 };
 const FONTS = ['JetBrains Mono', 'IBM Plex Mono', 'Fira Code', 'Space Mono'];
 const SAMPLES = window.__SAMPLES__ || {};
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const DEFAULTS = {
-  mode: reduced ? 0 : 2, size: 11, speed: 1, amount: 0.6, crisp: 2.2, contrast: 1.4, bright: 1.05, gamma: 0.7,
-  vivid: 0.55, bgfill: 0.1, glow: 0.6, vig: 0.35, life: 0.35, set: 'full', palette: 'image', font: 'JetBrains Mono',
-  auto: true, smooth: true, paused: false, sample: 'moon', style: 0, accent: 0, lean: 0.15, look: 'classic',
+  mode: reduced ? 0 : 2, size: 11, speed: 1, amount: 0.6, crisp: 1, contrast: 1, bright: 1.05, gamma: 0.8,
+  vivid: 0.55, bgfill: 0.1, glow: 0.6, vig: 0.35, life: 0.25, set: 'photo', palette: 'image', font: 'JetBrains Mono',
+  auto: true, smooth: true, paused: false, sample: 'astronaut', style: 0, accent: 0, lean: 0.15, look: 'classic', eq: 0.5, detail: 1.2, struct: 0.8, simple: 1,
 };
 let S = { ...DEFAULTS };
-try { Object.assign(S, JSON.parse(localStorage.getItem('rust-ascii') || '{}')); } catch {}
+try { Object.assign(S, JSON.parse(localStorage.getItem('rust-ascii-2') || '{}')); } catch {}
 S.paused = false;
-const save = () => { try { localStorage.setItem('rust-ascii', JSON.stringify({ ...S, paused: false })); } catch {} };
+const save = () => { try { localStorage.setItem('rust-ascii-2', JSON.stringify({ ...S, paused: false })); } catch {} };
 
 // ------------------------------------------------------------------ wasm
 // Streamed and compiled while it downloads; falls back to a plain fetch when the
@@ -65,7 +68,7 @@ let buf = null, params = null;
 // which detaches any ArrayBuffer taken before it.
 const views = () => {
   const p = X.params_ptr();
-  if (buf !== X.memory.buffer || !params || params.byteOffset !== p) { buf = X.memory.buffer; params = new Float32Array(buf, p, 32); }
+  if (buf !== X.memory.buffer || !params || params.byteOffset !== p) { buf = X.memory.buffer; params = new Float32Array(buf, p, 40); }
 };
 
 // ------------------------------------------------------------------ DOM
@@ -299,6 +302,7 @@ function pushParams() {
   params[P.CMODE] = pal.cmode; params[P.VIVID] = S.vivid; params[P.BGFILL] = S.bgfill;
   params[P.INVERT] = pal.invert ? 1 : 0; params[P.SHIMMER] = S.life; params[P.AUTO] = S.auto ? 1 : 0;
   params[P.STYLE] = S.style; params[P.ACCENT] = S.accent; params[P.LEAN] = S.lean;
+  params[P.EQ] = S.eq; params[P.DETAIL] = S.detail; params[P.STRUCT] = S.struct; params[P.SIMPLE] = S.simple; params[P.DIFFUSE] = 0;
   if (pal.stops) pal.stops.forEach((s, i) => { params[P.STOPS + i * 3] = s[0]; params[P.STOPS + i * 3 + 1] = s[1]; params[P.STOPS + i * 3 + 2] = s[2]; });
   document.documentElement.style.setProperty('--stage', `rgb(${pal.bg.map(v => Math.round(v * 255))})`);
 }
@@ -455,6 +459,9 @@ const SLIDERS = [
   ['size', 'Character size', 5, 28, 1, v => `${v}px`],
   ['crisp', 'Edge crispness', 1, 4, 0.05, v => v.toFixed(2)],
   ['contrast', 'Shape contrast', 1, 3, 0.05, v => v.toFixed(2)],
+  ['eq', 'Adaptive tone', 0, 1, 0.01, v => v.toFixed(2)],
+  ['detail', 'Detail boost', 0, 2.5, 0.01, v => v.toFixed(2)],
+  ['struct', 'Texture calm', 0, 1.5, 0.01, v => v.toFixed(2)],
   ['bright', 'Brightness', 0.4, 2, 0.01, v => v.toFixed(2)],
   ['gamma', 'Gamma', 0.3, 2, 0.01, v => v.toFixed(2)],
   ['vivid', 'Colour lift', 0, 1, 0.01, v => v.toFixed(2)],
@@ -467,7 +474,7 @@ const SLIDERS = [
   ['accent', 'Accent glyphs', 0, 1, 0.01, v => v.toFixed(2)],
   ['lean', 'Stroke lean', -1, 1, 0.01, v => v.toFixed(2)],
 ];
-const GROUPS = { shape: ['size', 'crisp', 'contrast', 'bright', 'gamma', 'lean'], colour: ['vivid', 'bgfill', 'glow', 'vig', 'accent'], motion: ['speed', 'amount', 'life'] };
+const GROUPS = { shape: ['size', 'eq', 'detail', 'struct', 'crisp', 'contrast', 'bright', 'gamma', 'lean'], colour: ['vivid', 'bgfill', 'glow', 'vig', 'accent'], motion: ['speed', 'amount', 'life'] };
 for (const [g, keys] of Object.entries(GROUPS)) {
   $(`#g-${g}`).innerHTML = keys.map(k => {
     const [id, label, min, max, step] = SLIDERS.find(s => s[0] === k);
@@ -603,7 +610,7 @@ function toggleRecord() {
 $('#textform').addEventListener('submit', e => { e.preventDefault(); loadText($('#text').value); });
 
 // Share the settings (never the picture) as a link.
-const SHARE_KEYS = ['mode', 'size', 'speed', 'amount', 'crisp', 'contrast', 'bright', 'gamma', 'vivid', 'bgfill', 'glow', 'vig', 'life', 'set', 'palette', 'font', 'auto', 'style', 'accent', 'lean', 'sample'];
+const SHARE_KEYS = ['mode', 'size', 'speed', 'amount', 'eq', 'detail', 'struct', 'crisp', 'contrast', 'bright', 'gamma', 'vivid', 'bgfill', 'glow', 'vig', 'life', 'set', 'palette', 'font', 'auto', 'style', 'accent', 'lean', 'sample'];
 $('#share').addEventListener('click', async () => {
   const o = {}; for (const k of SHARE_KEYS) if (S[k] !== DEFAULTS[k]) o[k] = S[k];
   const url = `${location.origin}${location.pathname}#s=${btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
@@ -659,7 +666,7 @@ try { await Promise.race([document.fonts.load(fontStr(40)), new Promise(r => set
 await startRenderer();
 syncUI(); pushParams();
 measure(); buildGlyphs(); needGlyphs = false;
-await loadSample(S.sample && SAMPLES[S.sample] ? S.sample : 'moon');
+await loadSample(S.sample && SAMPLES[S.sample] ? S.sample : 'astronaut');
 document.body.classList.add('ready');
 requestAnimationFrame(t => { last = t; tick(t); });
 
