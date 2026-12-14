@@ -243,4 +243,4 @@ def grass(W=1000, H=760):
 if len(sys.argv) > 2:
     for n in sys.argv[2:]: globals()[n]()
 else:
-    moon(); sunset(); still(); jelly(); grass()
+    moon(); jelly(); grass()  # the photo samples are public-domain/CC0 pictures, see README

@@ -31,7 +31,7 @@ samples = {}
 if not SINGLE:
     shutil.rmtree(os.path.join(DIST, 'samples'), ignore_errors=True)
     os.makedirs(os.path.join(DIST, 'samples'))
-for n in ['moon', 'sunset', 'spheres', 'jelly', 'grass']:
+for n in ['astronaut', 'cat', 'coffee', 'rocket', 'hubble', 'moon', 'jelly', 'grass']:
     b = open(os.path.join(HERE, f'sample-{n}.jpg'), 'rb').read()
     if SINGLE:
         samples[n] = 'data:image/jpeg;base64,' + base64.b64encode(b).decode()
