@@ -21,7 +21,7 @@
 #![allow(static_mut_refs)]
 #![allow(clippy::missing_safety_doc)]
 
-pub const NP: usize = 32;
+pub const NP: usize = 40;
 
 // Parameter slots (shared with JavaScript).
 pub const P_MODE: usize = 0;
@@ -47,6 +47,11 @@ pub const P_CAMY: usize = 27;
 pub const P_STYLE: usize = 28; // 0 glyphs, 1 tiles, 2 strokes (glyph byte = angle)
 pub const P_ACCENT: usize = 29; // share of glyphs that flash an accent colour
 pub const P_LEAN: usize = 30; // resting lean of strokes, -1..1
+pub const P_EQ: usize = 31; // adaptive tone mapping (CLAHE) strength, 0..1
+pub const P_DETAIL: usize = 32; // local detail boost (difference of Gaussians), 0..3
+pub const P_STRUCT: usize = 33; // noise floor below which cell texture is treated as tone, 0..1
+pub const P_DIFFUSE: usize = 34; // error diffusion of cell density, 0..1
+pub const P_SIMPLE: usize = 35; // weight of each glyph's structure the shape vector can't see, 0..2 (1 = exact L2)
 
 const LUT_BITS: u32 = 4;
 const LUT_LEVELS: f32 = 16.0;
@@ -75,7 +80,15 @@ pub struct Engine {
     rows: usize,
     sw: usize,
     sh: usize,
-    g: Vec<[f32; 4]>, // sub-cell grid: r, g, b, l (0..1)
+    g: Vec<[f32; 4]>,   // sub-cell grid after tone mapping: r, g, b, l (0..1)
+    raw: Vec<[f32; 4]>, // the same grid straight from the image
+    cdf: Vec<f32>,      // CLAHE tile curves, eased over time for video
+    tkey: [f32; 2],     // tone settings the grid was built with
+    dmean: Vec<f32>,    // mean coverage of each glyph, in shape-vector units
+    dscale: f32,        // mean coverage of the densest glyph
+    err: Vec<f32>,      // error diffusion rows
+    busy: Vec<f32>,     // how visually busy each glyph is (ink edge length), 0..1
+    lut_simple: f32,    // P_SIMPLE the glyph cache was filled with
     depth: Vec<f32>,  // cols*rows blurred luminance, used as a depth guess
     lo: f32,
     hi: f32,
@@ -232,6 +245,11 @@ impl Engine {
         p[P_SHIMMER] = 0.3;
         p[P_AUTOLEVEL] = 1.0;
         p[P_ASPECT] = 2.0;
+        p[P_EQ] = 0.65;
+        p[P_DETAIL] = 0.7;
+        p[P_STRUCT] = 0.45;
+        p[P_DIFFUSE] = 0.0;
+        p[P_SIMPLE] = 1.0;
         Engine {
             iw: 0,
             ih: 0,
@@ -249,6 +267,14 @@ impl Engine {
             sw: 0,
             sh: 0,
             g: Vec::new(),
+            raw: Vec::new(),
+            cdf: Vec::new(),
+            tkey: [-1.0, -1.0],
+            dmean: Vec::new(),
+            dscale: 1.0,
+            err: Vec::new(),
+            busy: Vec::new(),
+            lut_simple: -1.0,
             depth: Vec::new(),
             lo: 0.0,
             hi: 1.0,
@@ -316,6 +342,55 @@ impl Engine {
             }
             maxmean = maxmean.max(v.iter().sum::<f32>() / 6.0);
         }
+        self.dmean = self.desc.iter().map(|v| v.iter().sum::<f32>() / 6.0).collect();
+        // Unexplained structure. A 2x3 shape vector only says how much ink each
+        // region holds, not how it is spread inside the region: `I` and `#`
+        // can share a vector while one reads as a bold bar and the other as
+        // even texture. The exact squared error between a glyph seen at eye
+        // resolution (blurred) and a cell that is flat within each region is
+        //   sum_r n_r (D_r - v_r)^2  +  sum_px (B(x) - D_r(x))^2
+        // because the residual has zero mean in each region. The second term
+        // does not depend on the cell, so it is precomputed here as `busy`
+        // and added to the distance in `nearest`.
+        let sig = (w as f32 * 0.18).max(1.0);
+        let rad = ((sig * 1.2) as isize).max(1); // three box passes ~ Gaussian
+        let busy: Vec<f32> = (0..n)
+            .map(|k| {
+                let mut b: Vec<f32> = self.gbuf[k * w * h..(k + 1) * w * h]
+                    .iter()
+                    .map(|&a| a as f32 * (1.0 / 255.0) / maxc)
+                    .collect();
+                for _ in 0..3 {
+                    b = blur_v(&blur_h(&b, w, h, rad), w, h, rad);
+                }
+                let mut m = [0.0f32; 6];
+                let mut cnt = [0.0f32; 6];
+                for y in 0..h {
+                    let j = (y * 3 / h).min(2);
+                    for x in 0..w {
+                        let i = (x * 2 / w).min(1);
+                        m[j * 2 + i] += b[y * w + x];
+                        cnt[j * 2 + i] += 1.0;
+                    }
+                }
+                for d in 0..6 {
+                    m[d] /= cnt[d].max(1.0);
+                }
+                let mut r = 0.0f32;
+                for y in 0..h {
+                    let j = (y * 3 / h).min(2);
+                    for x in 0..w {
+                        let i = (x * 2 / w).min(1);
+                        let e = b[y * w + x] - m[j * 2 + i];
+                        r += e * e;
+                    }
+                }
+                // per-pixel mean, times 6 to match the per-region sum in `nearest`
+                6.0 * r / (w * h) as f32
+            })
+            .collect();
+        self.busy = busy;
+        self.dscale = maxmean;
         self.dens = self
             .desc
             .iter()
@@ -335,8 +410,9 @@ impl Engine {
     fn nearest(&self, v: &[f32; 6]) -> u8 {
         let mut best = 0usize;
         let mut bd = f32::MAX;
+        let lam = self.p[P_SIMPLE].max(0.0);
         for (k, d) in self.desc.iter().enumerate() {
-            let mut s = 0.0;
+            let mut s = lam * self.busy[k];
             for i in 0..6 {
                 let e = d[i] - v[i];
                 s += e * e;
@@ -438,40 +514,8 @@ impl Engine {
                 self.g[i] = [r, gg, b, 0.2126 * r + 0.7152 * gg + 0.0722 * b];
             }
         }
-        // Auto levels from the luminance histogram (0.5% / 99.5%).
-        let mut hist = [0u32; 256];
-        for v in &self.g {
-            hist[(clamp01(v[3]) * 255.0) as usize] += 1;
-        }
-        let total = (sw * sh) as u32;
-        let (mut acc, mut lo, mut hi) = (0u32, 0usize, 255usize);
-        for (i, &hc) in hist.iter().enumerate() {
-            acc += hc;
-            if acc * 200 >= total {
-                lo = i;
-                break;
-            }
-        }
-        acc = 0;
-        for i in (0..256).rev() {
-            acc += hist[i];
-            if acc * 200 >= total {
-                hi = i;
-                break;
-            }
-        }
-        if hi <= lo + 8 {
-            lo = 0;
-            hi = 255;
-        }
-        let (nlo, nhi) = (lo as f32 / 255.0, (hi as f32 + 1.0) / 255.0);
-        if full {
-            self.lo = nlo;
-            self.hi = nhi;
-        } else {
-            self.lo += (nlo - self.lo) * 0.15;
-            self.hi += (nhi - self.hi) * 0.15;
-        }
+        core::mem::swap(&mut self.raw, &mut self.g);
+        self.retone(full);
         let need_flow = full || self.p[P_STYLE] as i32 == 2;
         let need_depth = full || self.p[P_MODE] as i32 == 4;
         if !need_flow && !need_depth {
@@ -512,6 +556,155 @@ impl Engine {
             *v = (*v - dmin) * k;
         }
         self.depth = d;
+    }
+
+    /// Auto levels from the luminance histogram (0.5% / 99.5%).
+    fn levels(&mut self, full: bool) {
+        let (sw, sh) = (self.sw, self.sh);
+        let mut hist = [0u32; 256];
+        for v in &self.g {
+            hist[(clamp01(v[3]) * 255.0) as usize] += 1;
+        }
+        let total = (sw * sh) as u32;
+        let (mut acc, mut lo, mut hi) = (0u32, 0usize, 255usize);
+        for (i, &hc) in hist.iter().enumerate() {
+            acc += hc;
+            if acc * 200 >= total {
+                lo = i;
+                break;
+            }
+        }
+        acc = 0;
+        for i in (0..256).rev() {
+            acc += hist[i];
+            if acc * 200 >= total {
+                hi = i;
+                break;
+            }
+        }
+        if hi <= lo + 8 {
+            lo = 0;
+            hi = 255;
+        }
+        let (nlo, nhi) = (lo as f32 / 255.0, (hi as f32 + 1.0) / 255.0);
+        if full {
+            self.lo = nlo;
+            self.hi = nhi;
+        } else {
+            self.lo += (nlo - self.lo) * 0.15;
+            self.hi += (nhi - self.hi) * 0.15;
+        }
+    }
+
+    /// Tone-map the raw grid into `g`: a difference-of-Gaussians detail boost
+    /// followed by contrast-limited adaptive histogram equalisation (CLAHE),
+    /// so a photo spreads over the whole glyph density range instead of
+    /// piling up at the densest glyphs, and faces and edges keep their shape.
+    /// Colour is scaled by the same gain per sub-cell, keeping its hue.
+    fn retone(&mut self, full: bool) {
+        let (sw, sh) = (self.sw, self.sh);
+        let n = sw * sh;
+        if self.raw.len() != n || n == 0 {
+            return;
+        }
+        let eq = clamp01(self.p[P_EQ]);
+        let detail = self.p[P_DETAIL].max(0.0).min(3.0);
+        self.tkey = [self.p[P_EQ], self.p[P_DETAIL]];
+        let l: Vec<f32> = self.raw.iter().map(|v| v[3]).collect();
+        // detail: l + k (l - G*l), with G about one and a half sub-cells wide
+        let mut lp = l.clone();
+        if detail > 0.0 && sw > 2 && sh > 2 {
+            let mut b = blur_v(&blur_h(&l, sw, sh, 1), sw, sh, 1);
+            b = blur_v(&blur_h(&b, sw, sh, 2), sw, sh, 2);
+            for i in 0..n {
+                lp[i] = clamp01(l[i] + detail * (l[i] - b[i]));
+            }
+        }
+        // CLAHE on a grid of tiles about 40 sub-cells across
+        const NB: usize = 64;
+        let ntx = (sw / 40).clamp(1, 12);
+        let nty = (sh / 40).clamp(1, 12);
+        let mut cdf = vec![0.0f32; ntx * nty * NB];
+        if eq > 0.0 {
+            for ty in 0..nty {
+                for tx in 0..ntx {
+                    let (x0, x1) = (tx * sw / ntx, (tx + 1) * sw / ntx);
+                    let (y0, y1) = (ty * sh / nty, (ty + 1) * sh / nty);
+                    let mut hist = [0.0f32; NB];
+                    for y in y0..y1 {
+                        for x in x0..x1 {
+                            let b = ((lp[y * sw + x] * NB as f32) as usize).min(NB - 1);
+                            hist[b] += 1.0;
+                        }
+                    }
+                    let cnt = ((x1 - x0) * (y1 - y0)).max(1) as f32;
+                    // clip at 2.5x the flat level and hand the excess back evenly
+                    let lim = 2.5 * cnt / NB as f32;
+                    let mut excess = 0.0;
+                    for h in hist.iter_mut() {
+                        if *h > lim {
+                            excess += *h - lim;
+                            *h = lim;
+                        }
+                    }
+                    let add = excess / NB as f32;
+                    let c = &mut cdf[(ty * ntx + tx) * NB..(ty * ntx + tx + 1) * NB];
+                    let mut acc = 0.0;
+                    for k in 0..NB {
+                        acc += hist[k] + add;
+                        c[k] = acc / cnt;
+                    }
+                }
+            }
+            if !full && self.cdf.len() == cdf.len() {
+                for (c, o) in cdf.iter_mut().zip(&self.cdf) {
+                    *c = *o + (*c - *o) * 0.25;
+                }
+            }
+        }
+        let mut g = core::mem::take(&mut self.g);
+        g.clear();
+        g.resize(n, [0.0; 4]);
+        for y in 0..sh {
+            let fy = ((y as f32 + 0.5) * nty as f32 / sh as f32 - 0.5).max(0.0).min(nty as f32 - 1.0);
+            let ty0 = fy as usize;
+            let ty1 = (ty0 + 1).min(nty - 1);
+            let wy = fy - ty0 as f32;
+            for x in 0..sw {
+                let i = y * sw + x;
+                let lv = lp[i];
+                let mut lf = lv;
+                if eq > 0.0 {
+                    let fx = ((x as f32 + 0.5) * ntx as f32 / sw as f32 - 0.5).max(0.0).min(ntx as f32 - 1.0);
+                    let tx0 = fx as usize;
+                    let tx1 = (tx0 + 1).min(ntx - 1);
+                    let wx = fx - tx0 as f32;
+                    // the curve is the cumulative count at the top of each bin
+                    let pos = lv * NB as f32 - 1.0;
+                    let b0 = (pos.max(0.0) as usize).min(NB - 1);
+                    let b1 = (b0 + 1).min(NB - 1);
+                    let wb = (pos - b0 as f32).max(0.0).min(1.0);
+                    let at = |tx: usize, ty: usize| -> f32 {
+                        let c = &cdf[(ty * ntx + tx) * NB..];
+                        if pos < 0.0 {
+                            c[0] * (lv * NB as f32)
+                        } else {
+                            c[b0] + (c[b1] - c[b0]) * wb
+                        }
+                    };
+                    let top = at(tx0, ty0) + (at(tx1, ty0) - at(tx0, ty0)) * wx;
+                    let bot = at(tx0, ty1) + (at(tx1, ty1) - at(tx0, ty1)) * wx;
+                    let e = top + (bot - top) * wy;
+                    lf = lv + (e - lv) * eq;
+                }
+                let r = self.raw[i];
+                let k = ((lf + 0.03) / (r[3] + 0.03)).max(0.25).min(3.0);
+                g[i] = [r[0] * k, r[1] * k, r[2] * k, lf];
+            }
+        }
+        self.g = g;
+        self.cdf = cdf;
+        self.levels(full);
     }
 
     /// Orientation of local structure from a smoothed structure tensor, so
@@ -633,6 +826,13 @@ impl Engine {
     pub fn frame(&mut self, t_raw: f32) -> u32 {
         if self.cols == 0 || self.desc.is_empty() || self.g.is_empty() || self.iw == 0 {
             return 0;
+        }
+        if self.tkey != [self.p[P_EQ], self.p[P_DETAIL]] && self.raw.len() == self.g.len() {
+            self.retone(true);
+        }
+        if self.lut_simple != self.p[P_SIMPLE] {
+            self.lut_simple = self.p[P_SIMPLE];
+            self.lut.fill(EMPTY);
         }
         self.build_tone();
         self.misses = 0;
@@ -882,7 +1082,25 @@ impl Engine {
         let tq05 = floorf(t * 0.7) as u32;
         const ACC: [[f32; 3]; 3] = [[1.0, 0.84, 0.36], [1.0, 0.52, 0.78], [0.5, 0.95, 1.0]];
         const ANG_K: f32 = 256.0 / core::f32::consts::PI;
+        // Structure gate: shape deviations smaller than the noise floor tau are
+        // shrunk towards the cell mean (a Wiener-style s^2 / (s^2 + tau^2)
+        // gain), so flat skin, sky and fur read as clean tone rather than as
+        // random letters, while real edges keep their full shape.
+        let tau = clamp01(p[P_STRUCT]) * 0.09;
+        let tau2 = tau * tau;
+        // Density error diffusion (Floyd-Steinberg on the cell mean), so
+        // smooth gradients come out as an even mix of neighbouring glyphs.
+        let diffuse = clamp01(p[P_DIFFUSE]);
+        let mut err = core::mem::take(&mut self.err);
+        err.clear();
+        err.resize(2 * (cols + 2), 0.0);
+        let dscale = self.dscale.max(0.05);
         for r in 0..rows {
+            if diffuse > 0.0 {
+                let (a, b) = err.split_at_mut(cols + 2);
+                a.copy_from_slice(b);
+                b.fill(0.0);
+            }
             for c in 0..cols {
                 let ci = r * cols + c;
                 let scr = unsafe { *sc.get_unchecked(ci) };
@@ -892,6 +1110,17 @@ impl Engine {
                 }
                 let lmean = (v[0] + v[1] + v[2] + v[3] + v[4] + v[5]) * (1.0 / 6.0);
                 if scr.over < 0 && !strokes {
+                    if tau2 > 0.0 {
+                        let mut s2 = 0.0;
+                        for x in v.iter() {
+                            s2 += (x - lmean) * (x - lmean);
+                        }
+                        s2 *= 1.0 / 6.0;
+                        let gain = s2 / (s2 + tau2);
+                        for x in v.iter_mut() {
+                            *x = lmean + (*x - lmean) * gain;
+                        }
+                    }
                     if do_crisp {
                         // Directional contrast: each region is compared with
                         // the neighbouring regions just outside the cell.
@@ -946,14 +1175,20 @@ impl Engine {
                 } else if scr.over >= 0 {
                     scr.over as u8
                 } else {
+                    // Tone 1.0 maps to the densest glyph's mean coverage, so the
+                    // brightest parts of a picture don't all collapse onto it.
+                    let e = if diffuse > 0.0 { unsafe { *err.get_unchecked(c + 1) } } else { 0.0 };
                     let mut key = 0usize;
+                    let mut want = 0.0;
                     for (k, x) in v.iter().enumerate() {
-                        let q = ((x + dith) * LUT_LEVELS).max(0.0).min(LUT_LEVELS - 1.0) as usize;
+                        let y = (x * dscale + e).max(0.0);
+                        want += y;
+                        let q = ((y + dith) * LUT_LEVELS).max(0.0).min(LUT_LEVELS - 1.0) as usize;
                         key |= q << (k as u32 * LUT_BITS);
                     }
-                    let e = unsafe { *self.lut.get_unchecked(key) };
-                    if e != EMPTY {
-                        e
+                    let hit = unsafe { *self.lut.get_unchecked(key) };
+                    let g = if hit != EMPTY {
+                        hit
                     } else {
                         let mut cv = [0.0f32; 6];
                         for (k, x) in cv.iter_mut().enumerate() {
@@ -963,7 +1198,18 @@ impl Engine {
                         unsafe { *self.lut.get_unchecked_mut(key) = g };
                         self.misses += 1;
                         g
+                    };
+                    if diffuse > 0.0 {
+                        let got = unsafe { *self.dmean.get_unchecked(g as usize) };
+                        let d = ((want * (1.0 / 6.0) - got) * diffuse).max(-0.25).min(0.25);
+                        unsafe {
+                            *err.get_unchecked_mut(c + 2) += d * (7.0 / 16.0);
+                            *err.get_unchecked_mut(cols + 2 + c) += d * (3.0 / 16.0);
+                            *err.get_unchecked_mut(cols + 2 + c + 1) += d * (5.0 / 16.0);
+                            *err.get_unchecked_mut(cols + 2 + c + 2) += d * (1.0 / 16.0);
+                        }
                     }
+                    g
                 };
 
                 // ---- colour
@@ -1022,6 +1268,7 @@ impl Engine {
             }
         }
         self.vb = vb;
+        self.err = err;
         self.sc = sc;
         self.fld = fld;
         self.misses
