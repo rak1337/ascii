@@ -11,7 +11,7 @@ Read `BRIEF.md` before any work. It holds the concept, the quality bar and what 
 - Performance is measured, not assumed: count drawn frames or time passes with a readPixels sync.
   Counting requestAnimationFrame ticks says nothing about what was drawn.
 - Keep it light: no UI framework, no runtime dependencies beyond the font.
-- Nothing leaves the browser. No uploads, no analytics beyond the Cloudflare beacon.
+- Nothing leaves the browser. No uploads, no analytics.
 
 ## Commands
 
@@ -31,6 +31,7 @@ Read `BRIEF.md` before any work. It holds the concept, the quality bar and what 
 
 ## Deploy
 
-Cloudflare Workers Builds from `main`: build `./scripts/cloudflare-build.sh`, deploy
-`npx wrangler deploy` (`wrangler.toml`, custom domain ascii.rakshak.dev). Version in `package.json`,
-changes in `CHANGELOG.md`.
+Vercel, from `main` (`vercel.json`: build `./scripts/cloudflare-build.sh`, output `dist/`, headers from
+`public/_headers`), custom domain ascii.rakshak.dev. Moved from Cloudflare Workers on 2026-12-14 because
+Cloudflare's free plan served visitors in India from Paris. `wrangler.toml` stays for a workers.dev
+fallback and claims no domain. Version in `package.json`, changes in `CHANGELOG.md`.
