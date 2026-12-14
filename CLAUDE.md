@@ -32,6 +32,7 @@ Read `BRIEF.md` before any work. It holds the concept, the quality bar and what 
 ## Deploy
 
 Vercel, from `main` (`vercel.json`: build `./scripts/cloudflare-build.sh`, output `dist/`, headers from
-`public/_headers`), custom domain ascii.rakshak.dev. Moved from Cloudflare Workers on 2026-12-14 because
+`public/_headers`), custom domain ascii.rakshak.dev. `/` redirects to the motion app at `/motion/`; the original
+v0.1 app is served at `/classic`. Moved from Cloudflare Workers on 2026-12-14 because
 Cloudflare's free plan served visitors in India from Paris. `wrangler.toml` stays for a workers.dev
 fallback and claims no domain. Version in `package.json`, changes in `CHANGELOG.md`.
