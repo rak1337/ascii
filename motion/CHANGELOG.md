@@ -2,6 +2,19 @@
 
 Releases of the motion engine are tagged `motion-vX.Y.Z`, separate from the main app's versions.
 
+## motion 1.1.0 (2026-12-14)
+
+Much better ASCII from real photos.
+
+- Adaptive tone mapping: CLAHE local contrast, a detail boost and a texture-calming gate, each with a slider.
+- Glyph matching scores the exact error at viewing distance, so bright areas no longer collapse into `$` and `@`
+  and flat areas no longer fill with random letters.
+- New default Photo character set, tuned on real photos.
+- On eight test photos, SSIM rises from 0.597 to 0.669 and edge correlation from 0.357 to 0.601.
+- Real photo samples (astronaut, cat, coffee, rocket, Hubble deep field) replace two synthetic ones.
+- A quality benchmark: `bench/score.py` with the `render_cells` example.
+- Saved settings from 1.0.0 are reset once so the new defaults show.
+
 ## motion 1.0.0 (2026-12-12)
 
 First release, served at https://ascii.rakshak.dev/motion.
