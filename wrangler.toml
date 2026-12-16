@@ -1,4 +1,3 @@
-# Hosting moved to Vercel (vercel.json) on 2026-12-14: Cloudflare sent visitors in India to its Paris edge. This Worker no longer claims the domain; it stays deployable on workers.dev as a fallback.
 # Static Worker for ascii.rakshak.dev. Deployed by Cloudflare Workers Builds:
 # build `./scripts/cloudflare-build.sh`, deploy `npx wrangler deploy`.
 name = "ascii"
@@ -7,3 +6,7 @@ compatibility_date = "2026-11-01"
 [assets]
 directory = "./dist"
 not_found_handling = "single-page-application"
+
+[[routes]]
+pattern = "ascii.rakshak.dev"
+custom_domain = true
