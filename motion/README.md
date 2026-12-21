@@ -5,7 +5,13 @@ move in ten motion modes, and draw as glyphs, tinted tiles or wind-blown strokes
 
 **Live:** https://ascii.rakshak.dev/motion
 
-## What it does
+![Jellyfish drawn as tinted ASCII tiles](docs/prev-jelly-tiles.png)
+
+## Quick start
+
+Open [ascii.rakshak.dev/motion](https://ascii.rakshak.dev/motion) and pick a sample, drop in a picture or video, or start the camera.
+
+## Features
 
 - **Sources:** eight built-in samples (five real photos), any picture or video you open, drop or paste, your camera (front or
   back), or a word you type.
@@ -27,6 +33,8 @@ move in ten motion modes, and draw as glyphs, tinted tiles or wind-blown strokes
   and can be added to the home screen. It drops detail by itself to keep slow devices smooth.
 - **Robust:** clear messages for empty, broken or unsupported files, huge photos decoded at a safe size,
   and recovery when the GPU resets.
+
+## Usage
 
 Keys: `1` to `9` and `0` pick a motion mode, `Space` pauses, `S` saves a PNG, `R` records, `C` starts the
 camera, `F` goes full screen.
@@ -74,22 +82,6 @@ halves that step (640×360 frames, headless Chromium):
 
 The first visit downloads about 50 KB compressed; the wasm module and samples are cached for good.
 
-## Develop
-
-```
-rustup target add wasm32-unknown-unknown
-cargo install wasm-opt
-python3 motion/web/build.py                          # writes public/motion/
-SINGLE=1 DIST=/tmp/one python3 motion/web/build.py   # one self-contained index.html
-cd motion/core && cargo test --release
-```
-
-`public/motion/` is committed, so the site's normal build serves it at `/motion` with no Rust
-toolchain needed on Cloudflare. Rebuild and commit it after changing anything under `motion/`.
-
-Layout: `core/src/lib.rs` is the engine. `web/render.js` holds the three renderers, `web/app.js` the
-page logic, `web/page.html` the template, and `web/make_samples.py` draws the Moon, Jellyfish and Grass samples.
-
 ## Quality benchmark
 
 `bench/score.py` renders eight public-domain and CC0 photos through the engine offline
@@ -106,14 +98,40 @@ cd motion/core && cargo build --release --example render_cells
 python3 motion/bench/score.py target/release/examples/render_cells photo1.png photo2.jpg --cols 120
 ```
 
-Changes are listed in [CHANGELOG.md](CHANGELOG.md).
-
 ## Photo credits
 
 The photo samples come from the scikit-image test data: astronaut Eileen Collins and the rocket launch
 (NASA and SpaceX, public domain), the Hubble deep field (NASA, public domain), Chelsea the cat (Stefan
 van der Walt, CC0) and the coffee cup (Rachel Michetti, CC0). Moon, Jellyfish and Grass are drawn by
 `web/make_samples.py`.
+
+## Development
+
+```
+rustup target add wasm32-unknown-unknown
+cargo install wasm-opt
+python3 motion/web/build.py                          # writes public/motion/
+SINGLE=1 DIST=/tmp/one python3 motion/web/build.py   # one self-contained index.html
+cd motion/core && cargo test --release
+```
+
+`public/motion/` is committed, so the site's normal build serves it at `/motion` with no Rust
+toolchain needed on Cloudflare. Rebuild and commit it after changing anything under `motion/`.
+
+Layout: `core/src/lib.rs` is the engine. `web/render.js` holds the three renderers, `web/app.js` the
+page logic, `web/page.html` the template, and `web/make_samples.py` draws the Moon, Jellyfish and Grass samples.
+
+## Releases and deployment
+
+- The engine is tagged `motion-vX.Y.Z`, separate from the main app's versions; each release is described in
+  [CHANGELOG.md](CHANGELOG.md).
+- It ships with the main site: `public/motion/` is committed, and Cloudflare Workers Builds deploys every push to
+  `main` to ascii.rakshak.dev.
+
+## Contributing
+
+Issues and pull requests are welcome. Run `cargo test --release` in `motion/core` and rebuild `public/motion/` before
+opening one.
 
 ## License
 

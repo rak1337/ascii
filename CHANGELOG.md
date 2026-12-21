@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-21)
 
 - Hosting: back on Cloudflare Workers; ascii.rakshak.dev opens the motion engine, v0.1 at `/classic`.
+- README (and the motion engine's README) rewritten in the standard layout shared by all rakshak.dev projects. The
+  repository's website link now points at ascii.rakshak.dev.
 
 ## 0.1.0 (2026-12-12)
 
