@@ -10,3 +10,6 @@ not_found_handling = "single-page-application"
 [[routes]]
 pattern = "ascii.rakshak.dev"
 custom_domain = true
+
+# Pull requests get a preview build (`wrangler preview`), which needs this block.
+[previews]
