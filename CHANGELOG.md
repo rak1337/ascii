@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (2026-12-30)
 
 - Recording a still picture gives a video of the full length, not a single frame.
 - Space presses the button you reached with Tab. Everywhere else it still pauses.
