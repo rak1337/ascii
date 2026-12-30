@@ -626,7 +626,7 @@ function readShared() {
     const o = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
     for (const k of SHARE_KEYS) {
       if (!(k in o) || typeof o[k] !== typeof DEFAULTS[k]) continue;
-      if (k === 'set' && !SETS[o[k]] || k === 'palette' && !PALETTES[o[k]] || k === 'font' && !FONTS.includes(o[k]) || k === 'sample' && o[k] && !SAMPLES[o[k]]) continue;
+      if (k === 'set' && !Object.hasOwn(SETS, o[k]) || k === 'palette' && !Object.hasOwn(PALETTES, o[k]) || k === 'font' && !FONTS.includes(o[k]) || k === 'sample' && o[k] && !Object.hasOwn(SAMPLES, o[k])) continue;
       if (typeof o[k] === 'number' && !Number.isFinite(o[k])) continue;
       S[k] = o[k];
     }
