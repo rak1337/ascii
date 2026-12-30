@@ -218,10 +218,11 @@ function markCamera(on) {
 
 // Plain reasons for files that can't be used, instead of a crash or nothing.
 function fileProblem(file) {
-  const name = file.name.toLowerCase();
+  const name = file.name.toLowerCase(), ua = navigator.userAgent;
+  const safari = /safari/i.test(ua) && !/chrome|android/i.test(ua); // Chrome's own name ends in "Safari" too
   if (file.size === 0) return 'That file is empty.';
   if (file.size > 1024 ** 3) return 'That file is over 1 GB. Try a smaller copy.';
-  if (/\.(heic|heif)$/.test(name) && !/safari/i.test(navigator.userAgent.replace(/chrome|crios|android/ig, ''))) return 'This browser cannot read HEIC photos. Save it as JPEG first, or open the page in Safari.';
+  if (/\.(heic|heif)$/.test(name) && !safari) return 'This browser cannot read HEIC photos. Save it as JPEG first, or open the page in Safari.';
   if (file.type && !/^(image|video)\//.test(file.type)) return "That isn't a picture or a video.";
   return '';
 }
@@ -297,6 +298,7 @@ async function loadText(text) {
 function pushParams() {
   views();
   const pal = PALETTES[S.palette] || PALETTES.image;
+  if (S.mode === 4 && params[P.MODE] !== 4) needLayout = true; // the engine only keeps the depth map fresh in Parallax
   params[P.MODE] = S.mode; params[P.SPEED] = 1; params[P.AMOUNT] = S.amount;
   params[P.CRISP] = S.crisp; params[P.CONTRAST] = S.contrast; params[P.BRIGHT] = S.bright; params[P.GAMMA] = S.gamma;
   params[P.CMODE] = pal.cmode; params[P.VIVID] = S.vivid; params[P.BGFILL] = S.bgfill;
@@ -568,13 +570,13 @@ function saveHTML() {
   const esc = c => c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '&' ? '&amp;' : c;
   let body = '';
   for (let r = 0; r < rows; r++) {
-    let run = '', col = -1;
+    let open = false, col = -1;
     for (let c = 0; c < cols; c++) {
       const g = txt[r][c] || ' ', fg = cells[(r * cols + c) * 2] >>> 8;
-      if (g !== ' ' && fg !== col) { if (run) body += run + '</span>'; run = `<span style="color:${hex(fg)}">`; col = fg; }
-      run += esc(g);
+      if (g !== ' ' && fg !== col) { body += `${open ? '</span>' : ''}<span style="color:${hex(fg)}">`; open = true; col = fg; }
+      body += esc(g);
     }
-    body += (run ? run + '</span>' : '') + '\n';
+    body += (open ? '</span>' : '') + '\n';
   }
   const bg = hex(pal.bg.map(v => Math.round(v * 255)).reduce((a, v, i) => a | v << (8 * i), 0));
   const html = `<!doctype html><meta charset="utf-8"><title>ASCII art</title><style>body{margin:0;background:${bg};display:grid;place-items:center;min-height:100vh}pre{font:${Math.max(6, Math.round(ch / (devicePixelRatio || 1) / 1.16))}px/1.16 ui-monospace,Menlo,Consolas,monospace;margin:24px}</style><pre>${body}</pre>`;
@@ -625,7 +627,7 @@ function readShared() {
     const o = JSON.parse(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')));
     for (const k of SHARE_KEYS) {
       if (!(k in o) || typeof o[k] !== typeof DEFAULTS[k]) continue;
-      if (k === 'set' && !SETS[o[k]] || k === 'palette' && !PALETTES[o[k]] || k === 'font' && !FONTS.includes(o[k]) || k === 'sample' && o[k] && !SAMPLES[o[k]]) continue;
+      if (k === 'set' && !Object.hasOwn(SETS, o[k]) || k === 'palette' && !Object.hasOwn(PALETTES, o[k]) || k === 'font' && !FONTS.includes(o[k]) || k === 'sample' && o[k] && !Object.hasOwn(SAMPLES, o[k])) continue;
       if (typeof o[k] === 'number' && !Number.isFinite(o[k])) continue;
       S[k] = o[k];
     }
@@ -649,10 +651,15 @@ addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; drop.classL
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); dragN = 0; drop.classList.remove('on'); loadFile(e.dataTransfer.files[0]); });
 addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) loadFile(f); });
+// Space pauses, unless someone reached a button with Tab: then it presses that button.
+let tabbed = false;
+addEventListener('pointerdown', () => { tabbed = false; });
 addEventListener('keydown', e => {
+  if (e.key === 'Tab') tabbed = true;
   if (e.target.closest('input,select,textarea')) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key >= '0' && e.key <= '9') { S.mode = (+e.key + 9) % 10; markModes(); pushParams(); save(); }
-  if (e.key === ' ') { e.preventDefault(); S.paused = !S.paused; syncUI(); }
+  if (e.key === ' ' && !(tabbed && e.target.closest('button'))) { e.preventDefault(); S.paused = !S.paused; syncUI(); }
   if (e.key === 's' || e.key === 'S') savePNG();
   if (e.key === 'r' || e.key === 'R') toggleRecord();
   if (e.key === 'c' || e.key === 'C') $('#copy').click();
