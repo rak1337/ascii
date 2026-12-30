@@ -298,6 +298,7 @@ async function loadText(text) {
 function pushParams() {
   views();
   const pal = PALETTES[S.palette] || PALETTES.image;
+  if (S.mode === 4 && params[P.MODE] !== 4) needLayout = true; // the engine only keeps the depth map fresh in Parallax
   params[P.MODE] = S.mode; params[P.SPEED] = 1; params[P.AMOUNT] = S.amount;
   params[P.CRISP] = S.crisp; params[P.CONTRAST] = S.contrast; params[P.BRIGHT] = S.bright; params[P.GAMMA] = S.gamma;
   params[P.CMODE] = pal.cmode; params[P.VIVID] = S.vivid; params[P.BGFILL] = S.bgfill;
