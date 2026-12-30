@@ -99,61 +99,6 @@ def sunset(W=1200, H=750):
     img = np.where(wy[..., None], refl + np.array([0.01, 0.02, 0.05]), img)
     save(img, "sunset.jpg", g=1.35)
 
-# ---------------------------------------------------------------- raymarched still life
-def still(W=1000, H=700):
-    y, x = np.mgrid[0:H, 0:W].astype(np.float32)
-    u = (x - W / 2) / H; v = -(y - H / 2) / H
-    ro = np.array([0, 1.1, -4.2], np.float32)
-    rd = np.stack([u, v - 0.12, np.full_like(u, 1.45)], -1); rd /= np.linalg.norm(rd, axis=-1, keepdims=True)
-    S = [(np.array([-1.25, 0.75, 0.6]), 0.75, np.array([0.9, 0.25, 0.2])),
-         (np.array([0.55, 1.0, 1.4]), 1.0, np.array([0.85, 0.85, 0.82])),
-         (np.array([1.55, 0.45, -0.2]), 0.45, np.array([0.2, 0.45, 0.9]))]
-    def sdf(p):
-        d = p[..., 1].copy(); mid = np.zeros(p.shape[:-1], np.int8)
-        for i, (c, r, _) in enumerate(S):
-            ds = np.linalg.norm(p - c, axis=-1) - r
-            mid = np.where(ds < d, i + 1, mid); d = np.minimum(d, ds)
-        return d, mid
-    t = np.zeros((H, W), np.float32); hit = np.zeros((H, W), bool)
-    for _ in range(90):
-        p = ro + rd * t[..., None]; d, _ = sdf(p)
-        hit |= d < 1e-3; t = np.where(hit, t, t + d); t = np.minimum(t, 30)
-    p = ro + rd * t[..., None]; _, mid = sdf(p)
-    e = 1e-3
-    n = np.stack([sdf(p + [e, 0, 0])[0] - sdf(p - [e, 0, 0])[0], sdf(p + [0, e, 0])[0] - sdf(p - [0, e, 0])[0],
-                  sdf(p + [0, 0, e])[0] - sdf(p - [0, 0, e])[0]], -1)
-    n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-9
-    L = np.array([-0.55, 0.75, -0.35]); L /= np.linalg.norm(L)
-    # soft shadow
-    sh = np.ones((H, W), np.float32); st = np.full((H, W), 0.02, np.float32)
-    for _ in range(48):
-        q = p + n * 2e-3 + L * st[..., None]; d, _ = sdf(q)
-        sh = np.minimum(sh, 10 * d / st); st += np.clip(d, 0.02, 0.4)
-    sh = np.clip(sh, 0, 1)
-    ao = np.ones((H, W), np.float32)
-    for k in range(1, 6):
-        h = 0.08 * k; d, _ = sdf(p + n * h); ao -= (h - d) * (0.5 ** k) * 2.2
-    ao = np.clip(ao, 0, 1)
-    alb = np.zeros((H, W, 3), np.float32)
-    chk = ((np.floor(p[..., 0] * 1.2) + np.floor(p[..., 2] * 1.2)) % 2)
-    alb[:] = (0.55 + 0.12 * chk)[..., None] * np.array([0.92, 0.85, 0.72])
-    for i, (_, _, c) in enumerate(S):
-        alb = np.where((mid == i + 1)[..., None], c, alb)
-    dif = np.clip((n * L).sum(-1), 0, 1) * sh
-    hv = L - rd; hv /= np.linalg.norm(hv, axis=-1, keepdims=True)
-    spec = np.clip((n * hv).sum(-1), 0, 1) ** 60 * sh * (mid > 0)
-    sky = np.clip(0.5 + 0.5 * n[..., 1], 0, 1)
-    fres = (1 - np.clip(-(n * rd).sum(-1), 0, 1)) ** 4
-    col = alb * (dif[..., None] * np.array([1.3, 1.15, 0.95]) + (sky * ao)[..., None] * np.array([0.18, 0.22, 0.32]))
-    col += spec[..., None] * 1.2 + (fres * ao * (mid > 0))[..., None] * np.array([0.15, 0.18, 0.25])
-    fog = np.exp(-np.clip(t - 4, 0, None) * 0.12)[..., None]
-    bg = np.array([0.08, 0.08, 0.1]) + (0.12 * np.clip(v + 0.5, 0, 1))[..., None] * np.array([0.4, 0.5, 0.7])
-    col = col * fog + bg * (1 - fog)
-    col = np.where(hit[..., None], col, bg)
-    col = col / (1 + col * 0.35)  # gentle tone map
-    save(col, "spheres.jpg")
-
-
 # ---------------------------------------------------------------- jellyfish
 def jelly(W=1000, H=800):
     from PIL import ImageDraw, ImageFilter
