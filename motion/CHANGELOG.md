@@ -2,7 +2,7 @@
 
 Releases of the motion engine are tagged `motion-vX.Y.Z`, separate from the main app's versions.
 
-## Unreleased
+## motion 1.1.1 (2026-12-30)
 
 - Chrome, Edge and Android now say plainly that they cannot read HEIC photos.
 - Ctrl and Cmd shortcuts belong to the browser again: Ctrl+C copies your selection, not the art.
