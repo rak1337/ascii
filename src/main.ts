@@ -62,7 +62,7 @@ function frame(now: number) {
   if (exporting) return;
   fitBacking();
   const t = now / 1000;
-  const moving = (live.live && !paused) || st.shimmer;
+  const moving = (live.live && !paused) || st.shimmer || recorder.active; // a recording needs new frames even of a still
   if (!moving && !dirty) return;
   if (live.live && !paused) r.upload(live.source, t);
   else if (dirty) r.upload(live.source, t);
