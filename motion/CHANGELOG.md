@@ -2,6 +2,15 @@
 
 Releases of the motion engine are tagged `motion-vX.Y.Z`, separate from the main app's versions.
 
+## Unreleased
+
+- Chrome, Edge and Android now say plainly that they cannot read HEIC photos.
+- Ctrl and Cmd shortcuts belong to the browser again: Ctrl+C copies your selection, not the art.
+- Space presses the button you reached with Tab. Everywhere else it still pauses.
+- The coloured HTML export has no stray closing tags.
+- A broken share link no longer stops the page from starting.
+- Parallax uses the depth of the picture on screen, not of an older video frame.
+
 ## motion 1.1.0 (2026-12-14)
 
 Much better ASCII from real photos.

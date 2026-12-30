@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Recording a still picture gives a video of the full length, not a single frame.
+- Space presses the button you reached with Tab. Everywhere else it still pauses.
+
 ## 0.1.1 (2026-12-21)
 
 - Hosting: back on Cloudflare Workers; ascii.rakshak.dev opens the motion engine, v0.1 at `/classic`.
