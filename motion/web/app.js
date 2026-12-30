@@ -218,10 +218,11 @@ function markCamera(on) {
 
 // Plain reasons for files that can't be used, instead of a crash or nothing.
 function fileProblem(file) {
-  const name = file.name.toLowerCase();
+  const name = file.name.toLowerCase(), ua = navigator.userAgent;
+  const safari = /safari/i.test(ua) && !/chrome|android/i.test(ua); // Chrome's own name ends in "Safari" too
   if (file.size === 0) return 'That file is empty.';
   if (file.size > 1024 ** 3) return 'That file is over 1 GB. Try a smaller copy.';
-  if (/\.(heic|heif)$/.test(name) && !/safari/i.test(navigator.userAgent.replace(/chrome|crios|android/ig, ''))) return 'This browser cannot read HEIC photos. Save it as JPEG first, or open the page in Safari.';
+  if (/\.(heic|heif)$/.test(name) && !safari) return 'This browser cannot read HEIC photos. Save it as JPEG first, or open the page in Safari.';
   if (file.type && !/^(image|video)\//.test(file.type)) return "That isn't a picture or a video.";
   return '';
 }
