@@ -187,10 +187,15 @@ addEventListener('drop', (e) => {
 addEventListener('paste', (e) => { const f = fileFrom(e.clipboardData?.items, e.clipboardData?.files); if (f) use(fromFile(f)); });
 
 // Keys (not while typing in the custom set).
+// Space pauses, unless someone reached a button with Tab: then it presses that button.
+let tabbed = false;
+addEventListener('pointerdown', () => { tabbed = false; });
 addEventListener('keydown', (e) => {
+  if (e.key === 'Tab') tabbed = true;
   if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
+  if (k === ' ' && tabbed && e.target instanceof HTMLButtonElement) return;
   if (k === ' ') { paused = !paused; e.preventDefault(); toast(paused ? 'Paused' : 'Playing', 900); }
   else if (k === 's') savePng();
   else if (k === 'c') copyText(false);

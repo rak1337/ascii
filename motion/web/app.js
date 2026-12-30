@@ -650,11 +650,15 @@ addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; drop.classL
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); dragN = 0; drop.classList.remove('on'); loadFile(e.dataTransfer.files[0]); });
 addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) loadFile(f); });
+// Space pauses, unless someone reached a button with Tab: then it presses that button.
+let tabbed = false;
+addEventListener('pointerdown', () => { tabbed = false; });
 addEventListener('keydown', e => {
+  if (e.key === 'Tab') tabbed = true;
   if (e.target.closest('input,select,textarea')) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key >= '0' && e.key <= '9') { S.mode = (+e.key + 9) % 10; markModes(); pushParams(); save(); }
-  if (e.key === ' ') { e.preventDefault(); S.paused = !S.paused; syncUI(); }
+  if (e.key === ' ' && !(tabbed && e.target.closest('button'))) { e.preventDefault(); S.paused = !S.paused; syncUI(); }
   if (e.key === 's' || e.key === 'S') savePNG();
   if (e.key === 'r' || e.key === 'R') toggleRecord();
   if (e.key === 'c' || e.key === 'C') $('#copy').click();
